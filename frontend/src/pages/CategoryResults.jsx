@@ -14,7 +14,10 @@ function formatCategoryTitle(slug) {
   if (!slug) return '';
 
   const specialTitles = {
+    'new-arrivals': 'New Arrivals',
+    'bestsellers': 'Bestsellers',
     'international-bestsellers': 'International Bestsellers',
+    'staff-picks': 'Staff Picks',
     'award-winning': 'Award Winning',
     'manga-graphic-novels': 'Manga & Graphic Novels',
     'non-fiction': 'Non-Fiction',
@@ -97,29 +100,37 @@ export default function CategoryResults() {
               onClick={() => navigate(buildBookDetailUrl(book, categoryName))}
               className="flex flex-col gap-2 group w-full cursor-pointer"
             >
-              <div className="relative w-full aspect-[2/3] rounded-md bg-surface-container overflow-hidden shadow-md group-hover:shadow-xl group-hover:-translate-y-1 transition-all duration-300">
-                <div className="absolute top-0 left-0 bg-primary/90 text-on-primary text-[10px] font-label-sm px-2 py-0.5 rounded-br font-semibold z-10 uppercase tracking-wider">
-                  100% Free
-                </div>
+              <div className="relative w-full aspect-[2/3] rounded-lg bg-surface-container overflow-hidden shadow-sm group-hover:shadow-lg group-hover:-translate-y-1 transition-all duration-300 border border-outline-variant/15">
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
                     toggleSaveBook(book);
                   }}
-                  className={`absolute top-1 right-1 w-7 h-7 rounded-full bg-surface-container-lowest/80 backdrop-blur-sm text-on-surface-variant hover:text-primary flex items-center justify-center z-10 transition-colors ${isSaved(book.olid, book.title) ? 'text-primary' : ''}`}
+                  className={`absolute top-2 right-2 w-8 h-8 rounded-full bg-surface-container-lowest/90 backdrop-blur-sm border border-outline-variant/30 flex items-center justify-center z-10 shadow-xs transition-all cursor-pointer ${
+                    isSaved(book.olid, book.title)
+                      ? 'opacity-100 text-primary'
+                      : 'opacity-0 group-hover:opacity-100 text-on-surface-variant hover:text-primary'
+                  }`}
                 >
-                  <span className="material-symbols-outlined text-[16px]" style={{ fontVariationSettings: isSaved(book.olid, book.title) ? "'FILL' 1" : "'FILL' 0" }}>
+                  <span className="material-symbols-outlined text-[17px]" style={{ fontVariationSettings: isSaved(book.olid, book.title) ? "'FILL' 1" : "'FILL' 0" }}>
                     bookmark
                   </span>
                 </button>
                 <BookCover
-                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                  className="w-full h-full object-cover"
                   title={book.title}
+                  author={book.author}
                   coverUrl={book.coverUrl}
                 />
               </div>
-              <div className="flex flex-col gap-0.5">
-                <div className="flex items-center gap-1 text-[11px] text-primary">
+              <div className="flex flex-col gap-0.5 mt-1">
+                <h4 className="font-headline-sm text-headline-sm text-on-surface text-[15px] leading-snug line-clamp-2 group-hover:text-primary transition-colors">
+                  {book.title}
+                </h4>
+                <span className="font-body-sm text-body-sm text-on-surface-variant italic text-[13px] line-clamp-1">
+                  {book.author}
+                </span>
+                <div className="flex items-center gap-1 text-[11px] text-primary mt-0.5">
                   <span
                     className="material-symbols-outlined text-[13px]"
                     style={{ fontVariationSettings: "'FILL' 1" }}
@@ -127,23 +138,9 @@ export default function CategoryResults() {
                     star
                   </span>
                   <span className="font-semibold">4.8</span>
-                  <span className="text-on-surface-variant text-[10px]">
-                    • {book.firstPublishYear || 'Unknown'}
+                  <span className="text-on-surface-variant text-[10.5px]">
+                    • {book.firstPublishYear || 'Free'}
                   </span>
-                </div>
-                <h4 className="font-headline-sm text-headline-sm text-on-surface text-[15px] leading-tight line-clamp-1 group-hover:text-primary transition-colors">
-                  {book.title}
-                </h4>
-                <span className="font-body-sm text-body-sm text-on-surface-variant italic text-[13px] line-clamp-1">
-                  {book.author}
-                </span>
-                <div className="flex items-center justify-between pt-1">
-                  <span className="text-secondary font-semibold font-label-sm text-label-sm">
-                    Free Edition
-                  </span>
-                  <button className="bg-surface-container-lowest text-primary text-[11px] font-label-sm px-2 py-1 rounded shadow-xs hover:bg-primary hover:text-on-primary transition-all">
-                    Read
-                  </button>
                 </div>
               </div>
             </div>

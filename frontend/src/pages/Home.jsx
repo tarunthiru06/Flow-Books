@@ -84,88 +84,27 @@ export default function Home() {
           <TrendingSlider books={books} isLoading={isLoading} />
         </div>
 
-        <div className="flex flex-col gap-5">
-          <div className="text-left md:text-center pt-2 pb-1 flex flex-col md:items-center">
-            <h2 className="font-headline-lg-mobile md:font-headline-lg text-headline-lg-mobile md:text-headline-lg text-on-surface">Curator's Free Picks</h2>
-            <p className="font-body-md text-body-md text-on-surface-variant italic mt-1">Hand-typeset open access editions</p>
-          </div>
-
-          {/* Responsive Grid */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 md:gap-6">
-            {isLoading ? (
-              Array(4).fill(0).map((_, i) => <BookSkeleton key={`skel-${i}`} />)
-            ) : books.length > 0 ? (
-              books.map(book => (
-                <div
-                  key={book.olid || book.title}
-                  onClick={() => {
-                    navigate(buildBookDetailUrl(book));
-                  }}
-                  className="flex flex-col gap-2 group w-full cursor-pointer"
-                >
-                  <div className="relative w-full aspect-[2/3] rounded-md bg-surface-container overflow-hidden shadow-md group-hover:shadow-xl transition-all duration-300">
-                    <div className="absolute top-0 left-0 bg-primary text-on-primary text-[10px] font-label-sm px-2 py-0.5 rounded-br font-semibold z-10 uppercase tracking-wider">
-                      100% Free
-                    </div>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        toggleSaveBook(book);
-                      }}
-                      className={`absolute top-1 right-1 w-7 h-7 rounded-full bg-surface-container-lowest/80 backdrop-blur-sm text-on-surface-variant hover:text-primary flex items-center justify-center z-10 transition-colors ${isSaved(book.olid, book.title) ? 'text-primary' : ''}`}
-                    >
-                      <span className="material-symbols-outlined text-[16px]" style={{ fontVariationSettings: isSaved(book.olid, book.title) ? "'FILL' 1" : "'FILL' 0" }}>
-                        bookmark
-                      </span>
-                    </button>
-                    <BookCover
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                      title={book.title}
-                      coverUrl={book.coverUrl}
-                    />
-                  </div>
-                  <div className="flex flex-col gap-0.5">
-                    <div className="flex items-center gap-1 text-[11px] text-primary">
-                      <span className="material-symbols-outlined text-[13px]" style={{ fontVariationSettings: "'FILL' 1" }}>star</span>
-                      <span className="font-semibold">4.8</span>
-                      <span className="text-on-surface-variant text-[10px]">• {book.firstPublishYear || 'Unknown'}</span>
-                    </div>
-                    <h4 className="font-headline-sm text-headline-sm text-on-surface text-[15px] leading-tight line-clamp-1 group-hover:text-primary transition-colors">{book.title}</h4>
-                    <span className="font-body-sm text-body-sm text-on-surface-variant italic text-[13px] line-clamp-1">{book.author}</span>
-                    <div className="flex items-center justify-between pt-1">
-                      <span className="text-secondary font-semibold font-label-sm text-label-sm">Free Edition</span>
-                      <button className="bg-surface-container-lowest text-primary text-[11px] font-label-sm px-2 py-1 rounded shadow-xs hover:bg-primary hover:text-on-primary transition-all">
-                        Read
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              ))
-            ) : (
-              <div className="col-span-full py-10 flex flex-col items-center justify-center text-on-surface-variant">
-                <span className="material-symbols-outlined text-[48px] mb-2 opacity-50">menu_book</span>
-                <p>No books available right now.</p>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Curated Book Rows */}
-        <div className="flex flex-col gap-10 mt-6 min-w-0">
+        {/* 4 Curated Book Rows Below Trending Hero */}
+        <div className="flex flex-col gap-10 mt-2 min-w-0">
           <BookRow
-            title="International Bestsellers"
-            categorySlug="international-bestsellers"
-            seeAllLink="/category/international-bestsellers"
+            title="New Arrivals"
+            categorySlug="new-arrivals"
+            seeAllLink="/category/new-arrivals"
           />
           <BookRow
-            title="Award Winning"
-            categorySlug="award-winning"
-            seeAllLink="/category/award-winning"
+            title="Bestsellers"
+            categorySlug="bestsellers"
+            seeAllLink="/category/bestsellers"
           />
           <BookRow
             title="Manga & Graphic Novels"
             categorySlug="manga-graphic-novels"
             seeAllLink="/category/manga-graphic-novels"
+          />
+          <BookRow
+            title="Staff Picks"
+            categorySlug="staff-picks"
+            seeAllLink="/category/staff-picks"
           />
         </div>
 

@@ -1,7 +1,17 @@
-import { NavLink } from 'react-router-dom';
+import { NavLink, useNavigate } from 'react-router-dom';
 import Logo from './Logo';
+import BookCover from './BookCover';
+import { useLibrary } from '../context/LibraryContext';
+import { buildBookDetailUrl } from '../utils/mangaDetection';
 
 export default function Sidebar() {
+  const navigate = useNavigate();
+  const { readingBooks } = useLibrary();
+
+  // Only show up to 3 books where the user has read more than 5 pages
+  const lastReadBooks = (readingBooks || [])
+    .filter((b) => (Number(b?.pagesRead) || Number(b?.currentPage) || 0) > 5)
+    .slice(0, 3);
   const getNavClass = ({ isActive }) =>
     `flex items-center justify-between px-3 py-2.5 rounded-lg transition-colors font-label-md group ${
       isActive 
@@ -63,27 +73,57 @@ export default function Sidebar() {
           </NavLink>
         </div>
 
-        {/* Continue Reading Section */}
-        <div className="flex flex-col gap-3 mt-2 border-t border-outline-variant/15 pt-6">
-          <h3 className="font-label-sm text-[11px] uppercase tracking-wider text-outline px-3">Continue Reading</h3>
-          
-          <a href="#" onClick={(e) => e.preventDefault()} className="flex gap-3 items-center p-2 rounded-xl hover:bg-surface-container transition-all duration-300 group cursor-pointer border border-transparent hover:border-outline-variant/30 hover:shadow-sm">
-            <div className="w-12 aspect-[2/3] shrink-0 rounded overflow-hidden shadow-sm bg-surface-container-high border border-outline-variant/10">
-              <img 
-                src="https://covers.openlibrary.org/b/isbn/9780593318171-L.jpg" 
-                alt="Klara and the Sun" 
-                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" 
-              />
+        {/* Continue Reading / Last Read Section (max 3 books with > 5 pages read) */}
+        <div className="flex flex-col gap-2.5 mt-2 border-t border-outline-variant/15 pt-6">
+          <div className="flex items-center justify-between px-3">
+            <h3 className="font-label-sm text-[11px] uppercase tracking-wider text-outline">
+              Continue Reading
+            </h3>
+            <span className="text-[10px] font-semibold text-primary uppercase tracking-wider">
+              Last Read
+            </span>
+          </div>
+
+          {lastReadBooks.length > 0 ? (
+            <div className="flex flex-col gap-2">
+              {lastReadBooks.map((book, idx) => (
+                <div
+                  key={book.olid || `${book.title}-${idx}`}
+                  onClick={() => navigate(buildBookDetailUrl(book))}
+                  className="flex gap-3 items-center p-2 rounded-xl hover:bg-surface-container transition-all duration-300 group cursor-pointer border border-transparent hover:border-outline-variant/30 hover:shadow-sm"
+                >
+                  <div className="w-11 aspect-[2/3] shrink-0 rounded overflow-hidden shadow-sm bg-surface-container-high border border-outline-variant/10">
+                    <BookCover
+                      title={book.title}
+                      coverUrl={book.coverUrl || book.cover}
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                    />
+                  </div>
+                  <div className="flex flex-col flex-1 min-w-0 justify-center">
+                    <h4 className="font-headline-sm text-[13.5px] text-on-surface leading-tight truncate group-hover:text-primary transition-colors">
+                      {book.title}
+                    </h4>
+                    <span className="font-body-sm text-[11px] text-on-surface-variant truncate mt-0.5 mb-1.5">
+                      {book.author || 'Unknown Author'}
+                    </span>
+                    <div className="w-full h-1.5 bg-surface-container-highest rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-primary rounded-full transition-all duration-300"
+                        style={{ width: `${book.progress || 0}%` }}
+                      />
+                    </div>
+                    <span className="font-label-sm text-[9.5px] text-on-surface-variant font-bold tracking-wider uppercase mt-1.5 truncate">
+                      Last read · p. {book.currentPage || book.pagesRead} ({book.progress || 0}%)
+                    </span>
+                  </div>
+                </div>
+              ))}
             </div>
-            <div className="flex flex-col flex-1 min-w-0 justify-center">
-              <h4 className="font-headline-sm text-[14px] text-on-surface leading-tight truncate group-hover:text-primary transition-colors">Klara and the Sun</h4>
-              <span className="font-body-sm text-[11px] text-on-surface-variant truncate mt-0.5 mb-2">Kazuo Ishiguro</span>
-              <div className="w-full h-1.5 bg-surface-container-highest rounded-full overflow-hidden">
-                <div className="h-full bg-primary rounded-full" style={{ width: '68%' }}></div>
-              </div>
-              <span className="font-label-sm text-[9px] text-on-surface-variant font-bold tracking-wider uppercase mt-1.5">68% Complete</span>
+          ) : (
+            <div className="px-3 py-3 rounded-xl bg-surface-container-low/60 border border-outline-variant/20 text-[11.5px] text-on-surface-variant leading-relaxed">
+              Read more than 5 pages of any book to see your last 3 read titles here.
             </div>
-          </a>
+          )}
         </div>
       </div>
 

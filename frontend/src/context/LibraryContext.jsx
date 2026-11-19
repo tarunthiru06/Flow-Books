@@ -19,7 +19,11 @@ export function LibraryProvider({ children }) {
   const [readingBooks, setReadingBooks] = useState(() => {
     try {
       const item = window.localStorage.getItem('folio_reading_books');
-      return item ? JSON.parse(item) : [];
+      const parsed = item ? JSON.parse(item) : [];
+      // Only keep books where the user read more than 5 pages, maximum of 3 most recent books
+      return (Array.isArray(parsed) ? parsed : [])
+        .filter((b) => (Number(b?.pagesRead) || Number(b?.currentPage) || 0) > 5)
+        .slice(0, 3);
     } catch (error) {
       return [];
     }
@@ -98,7 +102,17 @@ export function LibraryProvider({ children }) {
   const updateProgress = (book, current, total) => {
     const percentage = Math.round((current / total) * 100);
     const matchFn = (b) => (b.olid && book.olid && b.olid === book.olid) || b.title === book.title;
-    const savedMatch = savedBooks.find(matchFn) || readingBooks.find(matchFn) || completedBooks.find(matchFn);
+    const readingMatch = readingBooks.find(matchFn);
+    const savedMatch = readingMatch || savedBooks.find(matchFn) || completedBooks.find(matchFn);
+
+    const prevPagesRead = Number(readingMatch?.pagesRead) || Number(readingMatch?.currentPage) || 0;
+    const pagesRead = Math.max(prevPagesRead, Number(current) || 0);
+
+    // Only keep/add a book in "Last Read / Continue Reading" if the user has read more than 5 pages
+    if (pagesRead <= 5 && percentage < 100) {
+      return;
+    }
+
     const olCover =
       book.olid && /^OL\d+M$/i.test(book.olid)
         ? `https://covers.openlibrary.org/b/olid/${book.olid}-L.jpg`
@@ -119,7 +133,11 @@ export function LibraryProvider({ children }) {
         savedMatch?.cover ||
         olCover ||
         null,
+      currentPage: Number(current) || 1,
+      totalPages: Number(total) || savedMatch?.totalPages || 1,
+      pagesRead,
       progress: percentage,
+      lastReadAt: Date.now(),
     };
 
     if (percentage === 100) {
@@ -131,19 +149,16 @@ export function LibraryProvider({ children }) {
           newList[existingIdx] = { ...prev[existingIdx], ...updatedBook };
           return newList;
         }
-        return [...prev, updatedBook];
+        return [updatedBook, ...prev];
       });
       setReadingBooks(prev => prev.filter(b => !matchFn(b)));
     } else {
-      // Update or add in reading list
+      // Place most recently read book first, keeping a maximum of 3 books
       setReadingBooks(prev => {
-        const existingIdx = prev.findIndex(matchFn);
-        if (existingIdx >= 0) {
-          const newList = [...prev];
-          newList[existingIdx] = { ...prev[existingIdx], ...updatedBook };
-          return newList;
-        }
-        return [...prev, updatedBook];
+        const existing = prev.find(matchFn);
+        const merged = existing ? { ...existing, ...updatedBook } : updatedBook;
+        const others = prev.filter(b => !matchFn(b));
+        return [merged, ...others].slice(0, 3);
       });
       // Also ensure it's not in completed list if they went backwards
       setCompletedBooks(prev => prev.filter(b => !matchFn(b)));

@@ -704,7 +704,10 @@ export default function Library() {
   );
 
   const currentlyReadingList = useMemo(
-    () => mergeShelf(readingBooks, extraReading, DEFAULT_CURRENTLY_READING, 'reading'),
+    () =>
+      mergeShelf(readingBooks, extraReading, DEFAULT_CURRENTLY_READING, 'reading')
+        .filter((b) => (Number(b?.pagesRead) || Number(b?.currentPage) || 0) > 5)
+        .slice(0, 3),
     [readingBooks, extraReading, removedIds]
   );
 
@@ -1650,7 +1653,7 @@ export default function Library() {
                         <span className="material-symbols-outlined text-[12px]">
                           auto_stories
                         </span>
-                        <span>Reading · {book.progress || 25}%</span>
+                        <span>Last read · {book.progress || 25}%</span>
                       </span>
                     ) : (
                       <span

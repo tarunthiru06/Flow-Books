@@ -48,7 +48,6 @@ export default function BookDetail() {
   const author = searchParams.get('author') || '';
   const type = searchParams.get('type') || 'pdf';
   const passedCover = searchParams.get('cover') || null;
-  const isManga = type === 'manga';
 
   const {
     toggleSaveBook,
@@ -84,6 +83,17 @@ export default function BookDetail() {
     (isOlid ? `https://covers.openlibrary.org/b/olid/${bookId}-L.jpg` : null);
 
   const displayAuthor = author || availability.author || '';
+  const volumes = availability.volumes || [];
+
+  // Only render the Manga Series UI if the book actually resolved from MangaDex with volumes
+  // (or while initially loading a genuine MangaDex UUID / manga request before resolution finishes).
+  // If a regular book (like "The Time Machine") was opened with ?type=manga and resolved via Internet Archive / Gutenberg,
+  // render the standard Book Detail UI instead of "MANGA SERIES · 0 Volumes · 0 Chapters".
+  const isManga =
+    type === 'manga' &&
+    (isLoading
+      ? !isOlid
+      : availability.source === 'mangadex' && volumes.length > 0);
 
   // Cover-derived colour theme for the manga hero banner (null = keep default cream theme)
   const tint = useCoverPalette(isManga ? coverUrl : null);
@@ -114,8 +124,6 @@ export default function BookDetail() {
       cancelled = true;
     };
   }, [title, type, author, bookId]);
-
-  const volumes = availability.volumes || [];
 
   // Flatten all chapters in order so Reader can navigate Prev/Next chapter seamlessly
   const allChaptersFlat = useMemo(() => {

@@ -37,20 +37,16 @@ const formatBookData = (book) => {
     author = book.author_name[0];
   }
 
-  // Determine if it's manga based on OpenLibrary subjects
+  // Determine if it's manga based on OpenLibrary subjects (strictly Japanese/Korean/Chinese manga tags,
+  // never generic "comic" / "graphic novel" tags which OpenLibrary attaches to classic novels with comic adaptations)
   let isManga = false;
-  if (book.subject && Array.isArray(book.subject)) {
-    isManga = book.subject.some(s => {
-      const subj = s.toLowerCase();
-      return subj.includes('manga') || 
-             subj.includes('graphic novel') || 
-             subj.includes('comic') ||
-             subj.includes('shonen') ||
-             subj.includes('shojo') ||
-             subj.includes('seinen') ||
-             subj.includes('manhwa') ||
-             subj.includes('manhua');
-    });
+  const pubYear = Number(book.first_publish_year) || 0;
+  if ((!pubYear || pubYear >= 1950) && book.subject && Array.isArray(book.subject)) {
+    const mangaSubjectHits = book.subject.filter(s => {
+      const subj = String(s).toLowerCase();
+      return /\b(manga|manhwa|manhua|shonen|shojo|seinen|josei)\b/.test(subj);
+    }).length;
+    isManga = mangaSubjectHits >= 1 && /\b(manga|manhwa|manhua|vol\.|volume)\b/i.test(book.title || '');
   }
 
   return {
@@ -112,11 +108,15 @@ async function fetchWithTimeout(url) {
 // Public API
 // ---------------------------------------------------------------------------
 const getBooksBySubject = async (subject, limit = 6) => {
-  const fetchLimit = Math.max(limit * 2, 16);
+  const fetchLimit = Math.max(limit * 2, 20);
   // Use the search API (not /subjects) so we can restrict results to English-language works.
   const fields = 'key,title,author_name,cover_edition_key,edition_key,first_publish_year,subject,language';
-  const q = `subject_key:${subject} language:eng`;
-  const url = `https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&sort=readinglog&fields=${fields}&limit=${fetchLimit}`;
+  const isNewArrivals = subject === 'new_arrivals';
+  const q = isNewArrivals
+    ? 'subject_key:fiction first_publish_year:[2021 TO 2026] language:eng'
+    : `subject_key:${subject} language:eng`;
+  const sortParam = isNewArrivals ? 'new' : 'readinglog';
+  const url = `https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&sort=${sortParam}&fields=${fields}&limit=${fetchLimit}`;
 
   // Return cached response if available
   const cached = getCached(url);

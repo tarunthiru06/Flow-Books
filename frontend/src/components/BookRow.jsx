@@ -16,12 +16,13 @@ export default function BookRow({ title, categorySlug, seeAllLink = '/explore' }
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const navigate = useNavigate();
+  const { toggleSaveBook, isSaved } = useLibrary();
 
   useEffect(() => {
     const fetchBooks = async () => {
       setIsLoading(true);
       try {
-        const results = await getBooksByCategory(categorySlug);
+        const results = await getBooksByCategory(categorySlug, 12);
         setBooks(results || []);
       } catch (error) {
         console.error("Failed to fetch row books", error);
@@ -77,6 +78,11 @@ export default function BookRow({ title, categorySlug, seeAllLink = '/explore' }
     }
   };
 
+  // Hide any row with fewer than 6 books instead of showing a half-empty shelf
+  if (!isLoading && books.length < 6) {
+    return null;
+  }
+
   return (
     <div className="flex flex-col gap-4 w-full pt-2 min-w-0">
       <div className="flex items-end justify-between px-1">
@@ -125,40 +131,64 @@ export default function BookRow({ title, categorySlug, seeAllLink = '/explore' }
             </div>
           ))
         ) : books.length > 0 ? (
-          books.map((book, idx) => (
-            <div 
-              key={book.olid || `book-${idx}`} 
-              onClick={() => {
-                navigate(buildBookDetailUrl(book, categorySlug));
-              }}
-              className="flex flex-col gap-2 group min-w-[150px] w-[150px] md:min-w-[180px] md:w-[180px] cursor-pointer snap-start shrink-0"
-            >
-              <div className="relative w-full aspect-[2/3] rounded-md bg-surface-container overflow-hidden shadow-sm group-hover:shadow-lg group-hover:-translate-y-1 transition-all duration-300">
-                <div className="absolute top-0 right-0 bg-primary/95 text-on-primary text-[10px] font-label-sm px-2 py-1 rounded-bl-lg font-semibold z-10 uppercase tracking-wider backdrop-blur-sm shadow-sm">
-                  100% Free
+          books.map((book, idx) => {
+            const saved = isSaved(book.olid, book.title);
+            return (
+              <div 
+                key={book.olid || `book-${idx}`} 
+                onClick={() => {
+                  navigate(buildBookDetailUrl(book, categorySlug));
+                }}
+                className="flex flex-col gap-2 group min-w-[155px] w-[155px] md:min-w-[180px] md:w-[180px] cursor-pointer snap-start shrink-0"
+              >
+                <div className="relative w-full aspect-[2/3] rounded-lg bg-surface-container overflow-hidden shadow-sm group-hover:shadow-lg group-hover:-translate-y-1 transition-all duration-300 border border-outline-variant/15">
+                  <button
+                    type="button"
+                    aria-label={saved ? 'Remove from library' : 'Save to library'}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleSaveBook(book);
+                    }}
+                    className={`absolute top-2 right-2 w-8 h-8 rounded-full bg-surface-container-lowest/90 backdrop-blur-sm border border-outline-variant/30 flex items-center justify-center z-10 shadow-xs transition-all cursor-pointer ${
+                      saved
+                        ? 'opacity-100 text-primary'
+                        : 'opacity-0 group-hover:opacity-100 text-on-surface-variant hover:text-primary'
+                    }`}
+                  >
+                    <span
+                      className="material-symbols-outlined text-[17px]"
+                      style={{ fontVariationSettings: saved ? "'FILL' 1" : "'FILL' 0" }}
+                    >
+                      bookmark
+                    </span>
+                  </button>
+
+                  <BookCover 
+                    className="w-full h-full object-cover" 
+                    title={book.title} 
+                    author={book.author}
+                    coverUrl={book.coverUrl} 
+                  />
                 </div>
-                <BookCover 
-                  className="w-full h-full object-cover" 
-                  title={book.title} 
-                  coverUrl={book.coverUrl} 
-                />
-              </div>
-              <div className="flex flex-col gap-0.5 mt-1">
-                <div className="flex items-center gap-1 text-[11px] text-primary">
-                  <span className="material-symbols-outlined text-[13px]" style={{ fontVariationSettings: "'FILL' 1" }}>star</span>
-                  <span className="font-semibold">4.8</span>
-                  <span className="text-on-surface-variant text-[10px] truncate">• {book.firstPublishYear || 'Unknown'}</span>
+                <div className="flex flex-col gap-0.5 mt-1">
+                  <h4 className="font-headline-sm text-headline-sm text-on-surface text-[14px] md:text-[15px] leading-snug line-clamp-2 group-hover:text-primary transition-colors">
+                    {book.title}
+                  </h4>
+                  <span className="font-body-sm text-body-sm text-on-surface-variant italic text-[12px] md:text-[13px] line-clamp-1">
+                    {book.author}
+                  </span>
+                  <div className="flex items-center gap-1 text-[11px] text-primary mt-0.5">
+                    <span className="material-symbols-outlined text-[13px]" style={{ fontVariationSettings: "'FILL' 1" }}>star</span>
+                    <span className="font-semibold">4.8</span>
+                    <span className="text-on-surface-variant text-[10.5px] truncate">
+                      • {book.firstPublishYear || 'Free'}
+                    </span>
+                  </div>
                 </div>
-                <h4 className="font-headline-sm text-headline-sm text-on-surface text-[14px] md:text-[15px] leading-tight line-clamp-1 group-hover:text-primary transition-colors">{book.title}</h4>
-                <span className="font-body-sm text-body-sm text-on-surface-variant italic text-[12px] md:text-[13px] line-clamp-1">{book.author}</span>
               </div>
-            </div>
-          ))
-        ) : (
-          <div className="w-full py-12 flex items-center justify-center text-on-surface-variant font-body-sm bg-surface-container-low rounded-xl border border-outline-variant/30">
-            <p>No books available in this collection.</p>
-          </div>
-        )}
+            );
+          })
+        ) : null}
       </div>
     </div>
   );

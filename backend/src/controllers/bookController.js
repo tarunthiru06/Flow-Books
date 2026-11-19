@@ -27,7 +27,10 @@ const getBooksByCategory = async (req, res) => {
       'philosophy': 'philosophy',
       'art': 'art',
       'non-fiction': 'nonfiction',
+      'bestsellers': 'new_york_times_bestseller',
       'international-bestsellers': 'new_york_times_bestseller',
+      'new-arrivals': 'new_arrivals',
+      'staff-picks': 'classic_literature',
       'award-winning': 'literary_prizes',
       'manga-graphic-novels': 'manga'
     };
@@ -116,7 +119,13 @@ const resolveArchiveBook = async (req, res) => {
         includePages: includePages === 'true' || includePages === '1',
         chapterIds: chapterIds || null,
       });
-      return res.json(mangaResult);
+      // If MangaDex had no chapters and IA comic fallback also didn't find it, try normal book + Gutenberg fallback
+      if (mangaResult.status === 'available') {
+        return res.json(mangaResult);
+      }
+      if (chapterIds) {
+        return res.json(mangaResult);
+      }
     }
     const result = await archiveBookFinder.findBook({
       title,

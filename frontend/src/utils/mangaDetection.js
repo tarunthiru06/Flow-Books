@@ -16,8 +16,11 @@ const MANGA_KEYWORDS = [
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const isMangaTitle = (title, book = null) => {
-  if (book?.isManga) return true;
   if (book?.olid && UUID_RE.test(book.olid)) return true;
+  const cover = String(book?.coverUrl || book?.cover || '');
+  if (cover.includes('uploads.mangadex.org')) return true;
+  if (book?.firstPublishYear && Number(book.firstPublishYear) < 1950) return false;
+  if (book?.isManga && (!book?.olid || !/^OL\d+[MW]$/i.test(book.olid))) return true;
   if (!title) return false;
   const titleLower = String(title).toLowerCase();
   return MANGA_KEYWORDS.some((kw) => titleLower.includes(kw));
