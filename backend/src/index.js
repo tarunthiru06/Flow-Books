@@ -22,6 +22,28 @@ app.use('/api/books', bookRoutes);
 const progressRoutes = require('./routes/progressRoutes');
 app.use('/api/progress', progressRoutes);
 
+// Folio Concierge AI routes (linked to backend/src/prompts/folio-concierge.md)
+const aiConciergeService = require('./services/aiConciergeService');
+app.get('/api/ai/config', (req, res) => {
+  res.json(aiConciergeService.getConciergeConfig());
+});
+
+app.post('/api/ai/chat', async (req, res) => {
+  try {
+    const clientApiKey = req.headers['x-ai-api-key'] || req.body?.apiKey || null;
+    const { messages, userLibrary } = req.body || {};
+    const result = await aiConciergeService.chatWithConcierge({
+      messages: Array.isArray(messages) ? messages : [],
+      userLibrary: userLibrary || {},
+      clientApiKey,
+    });
+    res.json(result);
+  } catch (err) {
+    console.error('Folio Concierge error:', err.message);
+    res.status(500).json({ error: 'AI Concierge error', message: err.message });
+  }
+});
+
 // PDF proxy route — bypasses CORS restrictions on archive.org
 const { Readable } = require('stream');
 app.get('/api/proxy-pdf', async (req, res) => {
