@@ -5,6 +5,7 @@ import BookCover from '../components/BookCover';
 import { searchBooks } from '../services/api';
 import { useLibrary } from '../context/LibraryContext';
 import { buildBookDetailUrl } from '../utils/mangaDetection';
+import { scrollPageToTopInstant } from '../components/ScrollToTop';
 
 export default function SearchResults() {
   const [searchParams] = useSearchParams();
@@ -15,6 +16,7 @@ export default function SearchResults() {
   const { toggleSaveBook, isSaved } = useLibrary();
 
   useEffect(() => {
+    scrollPageToTopInstant();
     const fetchBooks = async () => {
       if (query) {
         setIsLoading(true);
@@ -26,6 +28,7 @@ export default function SearchResults() {
           setBooks([]);
         }
         setIsLoading(false);
+        scrollPageToTopInstant();
       }
     };
     fetchBooks();
@@ -55,8 +58,8 @@ export default function SearchResults() {
               className="flex flex-col gap-2 group w-full cursor-pointer"
             >
               <div className="relative w-full aspect-[2/3] rounded-md bg-surface-container overflow-hidden shadow-md group-hover:shadow-xl transition-all duration-300">
-                <div className="absolute top-0 left-0 bg-primary/90 text-on-primary text-[10px] font-label-sm px-2 py-0.5 rounded-br font-semibold z-10 uppercase tracking-wider">
-                  Result
+                <div className={`absolute top-0 left-0 text-[10px] font-label-sm px-2 py-0.5 rounded-br font-semibold z-10 uppercase tracking-wider ${book.isManga ? 'bg-[#1f1a16]/90 text-white' : 'bg-primary/90 text-on-primary'}`}>
+                  {book.isManga ? 'Manga' : 'Book'}
                 </div>
                 <button 
                   onClick={(e) => {

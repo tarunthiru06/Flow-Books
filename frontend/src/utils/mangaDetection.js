@@ -17,8 +17,11 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 export const isMangaTitle = (title, book = null) => {
   if (book?.olid && UUID_RE.test(book.olid)) return true;
+  if (book?.source === 'mangadex') return true;
   const cover = String(book?.coverUrl || book?.cover || '');
   if (cover.includes('uploads.mangadex.org')) return true;
+  // OpenLibrary records explicitly marked isManga === false (e.g. "How to Draw Manga" or "Monster" novel) are regular books
+  if (book && book.isManga === false && book.olid && /^OL\d+[MW]$/i.test(book.olid)) return false;
   if (book?.firstPublishYear && Number(book.firstPublishYear) < 1950) return false;
   if (book?.isManga && (!book?.olid || !/^OL\d+[MW]$/i.test(book.olid))) return true;
   if (!title) return false;

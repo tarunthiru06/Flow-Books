@@ -1,3 +1,5 @@
+import { warmCoverPalette } from '../utils/coverPalette';
+
 const API_BASE_URL = 'http://localhost:5000/api/books';
 const PROGRESS_API_URL = 'http://localhost:5000/api/progress';
 
@@ -23,9 +25,10 @@ export const getBooksByCategory = async (categoryName, limit) => {
     if (!response.ok) throw new Error('Network response was not ok');
     const list = await response.json();
 
-    // Pre-fetch volume & chapter lists in the background for manga so clicking any card is instant
+    // Pre-fetch volume & chapter lists + cover palettes in the background for manga so clicking any card is 100% instant
     if (categoryName === 'manga-graphic-novels' || categoryName === 'manga') {
       (list || []).slice(0, 12).forEach((b) => {
+        if (b?.coverUrl) warmCoverPalette(b.coverUrl);
         if (b?.title) {
           checkArchiveAvailability(b.title, b.author || '', b.olid || 'unknown', 'manga').catch(() => {});
         }
@@ -42,7 +45,16 @@ export const searchBooks = async (query) => {
   try {
     const response = await fetch(`${API_BASE_URL}/search?q=${encodeURIComponent(query)}`);
     if (!response.ok) throw new Error('Network response was not ok');
-    return await response.json();
+    const list = await response.json();
+    (list || []).slice(0, 12).forEach((b) => {
+      if (b?.isManga) {
+        if (b.coverUrl) warmCoverPalette(b.coverUrl);
+        if (b.title) {
+          checkArchiveAvailability(b.title, b.author || '', b.olid || 'unknown', 'manga').catch(() => {});
+        }
+      }
+    });
+    return list;
   } catch (error) {
     console.error('Error searching books:', error);
     return [];

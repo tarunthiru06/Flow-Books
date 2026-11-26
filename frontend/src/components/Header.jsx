@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Logo from './Logo';
+import { scrollPageToTopInstant } from './ScrollToTop';
 
 export default function Header({ title = "Folio Books", subtitle = "" }) {
   const [query, setQuery] = useState('');
@@ -9,6 +10,7 @@ export default function Header({ title = "Folio Books", subtitle = "" }) {
   const handleSearch = (e) => {
     e.preventDefault();
     if (query.trim()) {
+      scrollPageToTopInstant();
       navigate(`/search?q=${encodeURIComponent(query.trim())}`);
     }
   };

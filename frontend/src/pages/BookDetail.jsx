@@ -4,6 +4,7 @@ import { checkArchiveAvailability, getCachedAvailability } from '../services/api
 import { useLibrary } from '../context/LibraryContext';
 import BookCover, { resolveImageUrl } from '../components/BookCover';
 import { useCoverPalette } from '../utils/coverPalette';
+import { scrollPageToTopInstant } from '../components/ScrollToTop';
 
 function formatRelativeDate(dateStr) {
   if (!dateStr) return null;
@@ -95,19 +96,21 @@ export default function BookDetail() {
       ? !isOlid
       : availability.source === 'mangadex' && volumes.length > 0);
 
-  // Cover-derived colour theme for the manga hero banner (null = keep default cream theme)
-  const tint = useCoverPalette(isManga ? coverUrl : null);
+  // Cover-derived colour theme for the manga hero banner (instantFallback ensures 0ms dark hero UI with zero plain flash)
+  const tint = useCoverPalette(isManga ? coverUrl : null, { instantFallback: true });
   const onTint = Boolean(tint);
   const glassPill = onTint
     ? 'border-white/25 bg-white/10 text-white/90 backdrop-blur-sm'
     : 'border-outline-variant/50 bg-surface/85 text-on-surface-variant';
 
   useEffect(() => {
+    scrollPageToTopInstant();
     let cancelled = false;
     const cached = getCachedAvailability(title, author, bookId, type);
     if (cached) {
       setAvailability(cached);
       setIsLoading(false);
+      scrollPageToTopInstant();
       return;
     }
 
@@ -117,6 +120,7 @@ export default function BookDetail() {
       if (!cancelled) {
         setAvailability(result);
         setIsLoading(false);
+        scrollPageToTopInstant();
       }
     };
     checkAvailability();
@@ -286,7 +290,11 @@ export default function BookDetail() {
     };
   }, [allChaptersFlat, chapterProgress]);
 
-  const openMangaReader = ({ chapterIds, volNum, chNum, chTitle }) => {
+  const openMangaReader = ({ chapterIds, volNum, chNum, chTitle, externalUrl }) => {
+    if (externalUrl) {
+      window.open(externalUrl, '_blank', 'noopener,noreferrer');
+      return;
+    }
     if (volumes.length) {
       window.verifiedMangaSeries = {
         bookId,
@@ -531,9 +539,9 @@ export default function BookDetail() {
         </button>
       </div>
 
-      {/* 1. HERO BANNER CARD (colours derived from the cover when possible) */}
+      {/* 1. HERO BANNER CARD (colours derived from the cover immediately on frame 0) */}
       <div
-        className={`relative overflow-hidden rounded-3xl shadow-sm transition-colors duration-700 ${
+        className={`relative overflow-hidden rounded-3xl shadow-sm ${
           onTint ? 'border border-white/10 shadow-lg' : 'border border-outline-variant/30 bg-surface-container'
         }`}
         style={
@@ -714,6 +722,7 @@ export default function BookDetail() {
                           volNum: target.volume,
                           chNum: target.chapter,
                           chTitle: target.title,
+                          externalUrl: target.externalUrl,
                         });
                       } else {
                         openMangaReader({});
@@ -733,7 +742,7 @@ export default function BookDetail() {
                       {hasStartedSeries && resumeChapter
                         ? `Continue · Vol. ${resumeChapter.volume} Ch. ${resumeChapter.chapter}`
                         : firstChapter
-                        ? `Start Reading · Vol. ${firstChapter.volume} Ch. ${firstChapter.chapter}`
+                        ? `Start Reading · Vol. ${firstChapter.volume} ${String(firstChapter.chapter).startsWith('Vol.') ? '' : `Ch. ${firstChapter.chapter}`}`.trim()
                         : 'Start Reading'}
                     </span>
                   </button>
@@ -746,6 +755,7 @@ export default function BookDetail() {
                           volNum: firstChapter.volume,
                           chNum: firstChapter.chapter,
                           chTitle: firstChapter.title,
+                          externalUrl: firstChapter.externalUrl,
                         })
                       }
                       className={`rounded-[999px] border px-5 py-2.5 text-[13px] font-semibold transition-colors cursor-pointer ${
@@ -1131,6 +1141,7 @@ export default function BookDetail() {
                       volNum: activeVolume.volume,
                       chNum: target.chapter,
                       chTitle: target.title,
+                      externalUrl: target.externalUrl,
                     });
                   }
                 }}
@@ -1209,6 +1220,7 @@ export default function BookDetail() {
                       volNum: ch.volume,
                       chNum: ch.chapter,
                       chTitle: ch.title,
+                      externalUrl: ch.externalUrl,
                     })
                   }
                   className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 px-4 md:px-6 py-4 transition-colors cursor-pointer group ${

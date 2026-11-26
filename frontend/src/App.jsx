@@ -2,6 +2,7 @@ import React from 'react';
 import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom';
 import { LibraryProvider } from './context/LibraryContext';
 import Layout from './components/Layout';
+import ScrollToTop from './components/ScrollToTop';
 import Home from './pages/Home';
 import Browse from './pages/Browse';
 import SearchResults from './pages/SearchResults';
@@ -58,6 +59,7 @@ function App() {
   return (
     <LibraryProvider>
       <BrowserRouter>
+        <ScrollToTop />
         <AppContent />
       </BrowserRouter>
     </LibraryProvider>

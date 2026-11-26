@@ -1,7 +1,36 @@
 import { useEffect, useState } from 'react';
 
 const PROXY_IMAGE_BASE = 'http://localhost:5000/api/proxy-image';
+const STORAGE_KEY = 'folio_cover_palettes_v1';
 const paletteCache = new Map();
+
+// Hydrate paletteCache synchronously from localStorage so palettes are instant (0ms) across navigations & reloads
+try {
+  const raw = typeof window !== 'undefined' ? window.localStorage.getItem(STORAGE_KEY) : null;
+  if (raw) {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      for (const [k, v] of Object.entries(parsed)) {
+        if (v && typeof v === 'object' && v.base) {
+          paletteCache.set(k, v);
+        }
+      }
+    }
+  }
+} catch {
+  // ignore storage errors
+}
+
+function persistPaletteCache() {
+  try {
+    if (typeof window === 'undefined') return;
+    // Keep up to 150 most recent palettes in localStorage
+    const entries = [...paletteCache.entries()].filter(([, v]) => v && v.base).slice(-150);
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(entries)));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Colour helpers
@@ -56,6 +85,42 @@ function hueDistance(a, b) {
   return d > 180 ? 360 - d : d;
 }
 
+function hashSeed(str) {
+  let h = 2166136261;
+  const s = String(str || 'manga');
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h);
+}
+
+/**
+ * Instant dark atmospheric fallback palette so the Manga hero UI renders
+ * immediately on frame 0 without ever flashing a plain light-grey card.
+ */
+function buildInstantFallbackPalette(seedStr) {
+  const h = hashSeed(seedStr) % 360;
+  const accentH = (h + 45) % 360;
+  const base = hslToRgb(h, 0.45, 0.15);
+  const baseLight = hslToRgb(h, 0.45, 0.25);
+  const glow = hslToRgb(accentH, 0.5, 0.52);
+  const glow2 = hslToRgb((accentH + 40) % 360, 0.42, 0.48);
+  const btn = hslToRgb(accentH, 0.65, 0.58);
+  const lum = (0.2126 * btn[0] + 0.7152 * btn[1] + 0.0722 * btn[2]) / 255;
+
+  return {
+    base: toCss(base),
+    baseLight: toCss(baseLight),
+    glow: toCss(glow, 0.45),
+    glow2: toCss(glow2, 0.3),
+    accent: toCss(btn),
+    accentSoft: toCss(btn, 0.35),
+    onAccent: lum > 0.55 ? '#1f1a14' : '#ffffff',
+    swatches: [toCss(hslToRgb(h, 0.45, 0.3)), toCss(btn), toCss(glow)],
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Palette extraction (simple hue-bucket quantisation on a downscaled canvas)
 // ---------------------------------------------------------------------------
@@ -68,7 +133,7 @@ function extractPalette(img) {
   ctx.drawImage(img, 0, 0, size, size);
   const { data } = ctx.getImageData(0, 0, size, size);
 
-  const buckets = new Map(); // key: hue bucket (24 buckets) -> stats
+  const buckets = new Map();
   let totalSat = 0;
   let count = 0;
 
@@ -77,7 +142,6 @@ function extractPalette(img) {
     const [h, s, l] = rgbToHsl(data[i], data[i + 1], data[i + 2]);
     totalSat += s;
     count++;
-    // ignore near-white / near-black / greys for hue buckets
     if (l < 0.08 || l > 0.93 || s < 0.18) continue;
     const key = Math.floor(h / 15);
     const b = buckets.get(key) || { n: 0, h: 0, s: 0, l: 0 };
@@ -93,28 +157,23 @@ function extractPalette(img) {
     .map((b) => ({ n: b.n, h: b.h / b.n, s: b.s / b.n, l: b.l / b.n }))
     .sort((a, b) => b.n * (0.5 + b.s) - a.n * (0.5 + a.s));
 
-  // Pale / monochrome cover -> no tint (keep the default cream design)
   const colourfulShare = ranked.reduce((sum, b) => sum + b.n, 0) / Math.max(1, count);
   if (!ranked.length || colourfulShare < 0.06 || avgSat < 0.08) return null;
 
   const primary = ranked[0];
-  // Accent: the most prominent colour with a clearly different hue, preferring saturated ones
   const accentCand =
     ranked.slice(1).find((b) => hueDistance(b.h, primary.h) > 40 && b.s > 0.35) ||
     ranked.slice(1).find((b) => hueDistance(b.h, primary.h) > 25) ||
     null;
 
-  // Base background: deep but still clearly coloured version of the dominant hue (good contrast for white text)
   const baseS = Math.min(0.6, Math.max(0.4, primary.s * 0.85));
   const base = hslToRgb(primary.h, baseS, 0.16);
   const baseLight = hslToRgb(primary.h, baseS, 0.27);
 
-  // Glow colour: accent hue (or shifted dominant hue) as a soft secondary aurora
   const glowHue = accentCand ? accentCand.h : (primary.h + 35) % 360;
   const glowS = accentCand ? Math.min(0.65, Math.max(0.4, accentCand.s * 0.85)) : baseS;
   const glow = hslToRgb(glowHue, glowS, 0.55);
 
-  // Third colour for a second, smaller glow (another distinct hue if available)
   const thirdCand = ranked
     .slice(1)
     .find((b) => b !== accentCand && hueDistance(b.h, primary.h) > 30 && (!accentCand || hueDistance(b.h, accentCand.h) > 30));
@@ -122,15 +181,12 @@ function extractPalette(img) {
     ? hslToRgb(thirdCand.h, Math.min(0.6, Math.max(0.35, thirdCand.s)), 0.55)
     : hslToRgb((glowHue + 40) % 360, glowS * 0.8, 0.5);
 
-  // Button accent: prefer the warmest saturated colour among primary/accent so it pops on the dark base
   const btnSource = accentCand && accentCand.s >= primary.s * 0.8 ? accentCand : primary;
   const btnHue = btnSource.h;
   const btnS = Math.min(0.8, Math.max(0.55, btnSource.s));
   let btn = hslToRgb(btnHue, btnS, 0.58);
-  // Fall back to the app's burnt orange if colours are too dull
   if (primary.s < 0.25 && (!accentCand || accentCand.s < 0.3)) btn = [190, 86, 48];
 
-  // Readable text colour on the button (dark text on light/yellow accents, white on deep ones)
   const lum = (0.2126 * btn[0] + 0.7152 * btn[1] + 0.0722 * btn[2]) / 255;
   const onAccent = lum > 0.55 ? '#1f1a14' : '#ffffff';
 
@@ -160,11 +216,58 @@ function proxied(url) {
 }
 
 /**
- * Returns a colour theme derived from the cover image, or null while loading /
- * when the cover is pale or monochrome (caller keeps the default theme).
+ * Extract & cache palette directly from an already-loaded CORS-clean <img> element
+ * (e.g. when a Manga card cover loads on the Homepage or Search results).
  */
-export function useCoverPalette(coverUrl) {
-  const [palette, setPalette] = useState(() => (coverUrl ? paletteCache.get(coverUrl) ?? null : null));
+export function cachePaletteFromImage(coverUrl, imgEl) {
+  if (!coverUrl || !imgEl || paletteCache.has(coverUrl)) return;
+  try {
+    const result = extractPalette(imgEl);
+    if (result) {
+      paletteCache.set(coverUrl, result);
+      persistPaletteCache();
+    }
+  } catch {
+    // ignore cross-origin canvas error on non-proxied images
+  }
+}
+
+/**
+ * Proactively warm the cover palette in the background so clicking a card has 0ms palette delay.
+ */
+export function warmCoverPalette(coverUrl) {
+  if (!coverUrl || typeof window === 'undefined' || paletteCache.has(coverUrl)) return;
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.referrerPolicy = 'no-referrer';
+  img.onload = () => {
+    try {
+      const result = extractPalette(img);
+      if (result) {
+        paletteCache.set(coverUrl, result);
+        persistPaletteCache();
+      }
+    } catch {
+      // ignore
+    }
+  };
+  img.src = proxied(coverUrl);
+}
+
+/**
+ * Returns a colour theme derived from the cover image immediately:
+ * - Uses cached palette synchronously (0ms) if already extracted.
+ * - When `instantFallback` is true, returns an instant dark atmospheric palette on frame 0
+ *   so the dark Manga hero UI never flashes a plain light-grey card while decoding.
+ */
+export function useCoverPalette(coverUrl, { instantFallback = false } = {}) {
+  const getInitial = (url) => {
+    if (!url) return null;
+    if (paletteCache.has(url)) return paletteCache.get(url);
+    return instantFallback ? buildInstantFallbackPalette(url) : null;
+  };
+
+  const [palette, setPalette] = useState(() => getInitial(coverUrl));
 
   useEffect(() => {
     if (!coverUrl) {
@@ -176,6 +279,10 @@ export function useCoverPalette(coverUrl) {
       return undefined;
     }
 
+    if (instantFallback) {
+      setPalette(buildInstantFallbackPalette(coverUrl));
+    }
+
     let cancelled = false;
     const img = new Image();
     img.crossOrigin = 'anonymous';
@@ -184,23 +291,30 @@ export function useCoverPalette(coverUrl) {
       if (cancelled) return;
       try {
         const result = extractPalette(img);
-        paletteCache.set(coverUrl, result);
-        setPalette(result);
-      } catch (err) {
-        // Canvas tainted or unreadable -> keep default theme
-        paletteCache.set(coverUrl, null);
-        setPalette(null);
+        if (result) {
+          paletteCache.set(coverUrl, result);
+          persistPaletteCache();
+          setPalette(result);
+        } else if (!instantFallback) {
+          paletteCache.set(coverUrl, null);
+          setPalette(null);
+        }
+      } catch {
+        if (!instantFallback) {
+          paletteCache.set(coverUrl, null);
+          setPalette(null);
+        }
       }
     };
     img.onerror = () => {
-      if (!cancelled) setPalette(null);
+      if (!cancelled && !instantFallback) setPalette(null);
     };
     img.src = proxied(coverUrl);
 
     return () => {
       cancelled = true;
     };
-  }, [coverUrl]);
+  }, [coverUrl, instantFallback]);
 
   return palette;
 }

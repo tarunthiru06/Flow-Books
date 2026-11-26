@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { cachePaletteFromImage } from '../utils/coverPalette';
 
 const PROXY_IMAGE_BASE = 'http://localhost:5000/api/proxy-image';
 
@@ -61,6 +62,9 @@ export default function BookCover({ title, author, coverUrl, className }) {
       setImgStatus('fallback');
     } else {
       setImgStatus('loaded');
+      if (srcUrl?.startsWith(PROXY_IMAGE_BASE) && coverUrl) {
+        cachePaletteFromImage(coverUrl, e.target);
+      }
     }
   };
 
@@ -104,6 +108,7 @@ export default function BookCover({ title, author, coverUrl, className }) {
     <img
       ref={imgRef}
       src={srcUrl}
+      crossOrigin={srcUrl?.startsWith(PROXY_IMAGE_BASE) ? 'anonymous' : undefined}
       alt={`Cover of ${title}`}
       loading="lazy"
       referrerPolicy="no-referrer"

@@ -61,8 +61,63 @@ const searchBooks = async (req, res) => {
       return res.status(400).json({ error: 'Search query "q" is required' });
     }
 
-    const books = await openLibraryService.searchBooks(q, 20);
-    res.json(books);
+    const rawQ = String(q).trim();
+    const isGenericMangaQuery = /^(manga|mangas|manhwa|manhua|webtoon|webtoons|japanese manga|english manga)$/i.test(rawQ);
+
+    // If the user explicitly searched "manga" / "manhwa", serve verified MangaDex series directly
+    if (isGenericMangaQuery) {
+      const mangaOnly = await mangaDetector.searchManga(rawQ, 16);
+      return res.json(mangaOnly.map(({ _matchScore, _exact, ...rest }) => rest));
+    }
+
+    // Search MangaDex (for manga series) and OpenLibrary (for books) in parallel
+    const [mangaSettled, booksSettled] = await Promise.allSettled([
+      mangaDetector.searchManga(rawQ, 8),
+      openLibraryService.searchBooks(rawQ, 20),
+    ]);
+
+    const mangaResults = mangaSettled.status === 'fulfilled' ? mangaSettled.value || [] : [];
+    const bookResults = booksSettled.status === 'fulfilled' ? booksSettled.value || [] : [];
+
+    // Compact alphanumeric helper (normalizes × -> x, strips punctuation/spaces) to strip ALL OpenLibrary
+    // tankobon/volume duplicates ("Spy x Family, Vol. 1", "Attack on Titan, Vol. 1") when MangaDex matched the series
+    const toCompact = (s) =>
+      String(s || '')
+        .toLowerCase()
+        .normalize('NFKD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[×✕✖]/g, 'x')
+        .replace(/[^a-z0-9]/g, '');
+
+    const mangaCompactStems = [
+      ...new Set(
+        mangaResults
+          .flatMap((m) => [toCompact(m.title), ...(m.altCompacts || [])])
+          .filter((s) => s && s.length >= 4)
+      ),
+    ];
+
+    const filteredBooks = bookResults.filter((b) => {
+      if (b.isManga) return false;
+      // Strip trailing ", Vol. 1" / "Volume 2" before comparing against MangaDex series stems
+      const baseBookTitle = String(b.title || '').replace(/(?:[,\s(–—-]+)(?:vol(?:ume)?|tome|book|ch(?:apter)?)\.?\s*#?\d+.*$/i, '');
+      const bCompact = toCompact(baseBookTitle);
+      if (!bCompact) return false;
+      const isDuplicateOfManga = mangaCompactStems.some(
+        (stem) => bCompact === stem || bCompact.startsWith(stem) || bCompact.replace(/x/g, '') === stem.replace(/x/g, '')
+      );
+      return !isDuplicateOfManga;
+    });
+
+    const cleanManga = mangaResults.map(({ _matchScore, _exact, altCompacts, ...rest }) => rest);
+
+    // Put exact/high-confidence MangaDex matches first when searching a manga name, otherwise interleave cleanly
+    const hasStrongMangaHit = mangaResults.some((m) => m._exact || (m._matchScore || 0) >= 60);
+    const combined = hasStrongMangaHit
+      ? [...cleanManga, ...filteredBooks]
+      : [...filteredBooks.slice(0, 6), ...cleanManga, ...filteredBooks.slice(6)];
+
+    res.json(combined);
   } catch (error) {
     console.error('Error searching books:', error);
     res.status(500).json({ error: 'Failed to search books', message: error.message });

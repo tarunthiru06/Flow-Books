@@ -5,6 +5,7 @@ import BookCover from '../components/BookCover';
 import { getBooksByCategory } from '../services/api';
 import { useLibrary } from '../context/LibraryContext';
 import { buildBookDetailUrl } from '../utils/mangaDetection';
+import { scrollPageToTopInstant } from '../components/ScrollToTop';
 
 /**
  * Converts a URL slug into a human-readable category title.
@@ -42,6 +43,7 @@ export default function CategoryResults() {
   const title = formatCategoryTitle(categoryName);
 
   useEffect(() => {
+    scrollPageToTopInstant();
     const fetchBooks = async () => {
       if (categoryName) {
         setIsLoading(true);
@@ -53,6 +55,7 @@ export default function CategoryResults() {
           setBooks([]);
         }
         setIsLoading(false);
+        scrollPageToTopInstant();
       }
     };
     fetchBooks();
