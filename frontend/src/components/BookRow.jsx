@@ -4,7 +4,7 @@ import BookSkeleton from './BookSkeleton';
 import BookCover from './BookCover';
 import { useLibrary } from '../context/LibraryContext';
 import { buildBookDetailUrl } from '../utils/mangaDetection';
-import { getBooksByCategory } from '../services/api';
+import { getBooksByCategory, prefetchBookOnHover, cancelBookHoverPrefetch } from '../services/api';
 import { useNavigate } from 'react-router-dom';
 
 export default function BookRow({ title, categorySlug, seeAllLink = '/explore' }) {
@@ -136,6 +136,8 @@ export default function BookRow({ title, categorySlug, seeAllLink = '/explore' }
             return (
               <div 
                 key={book.olid || `book-${idx}`} 
+                onMouseEnter={() => prefetchBookOnHover(book, categorySlug)}
+                onMouseLeave={() => cancelBookHoverPrefetch(book)}
                 onClick={() => {
                   navigate(buildBookDetailUrl(book, categorySlug));
                 }}

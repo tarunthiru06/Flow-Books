@@ -78,14 +78,35 @@ export default function Reader() {
   const [currentPage, setCurrentPage] = useState(0);
   const [theme, setTheme] = useState('dark');
   const [isLoading, setIsLoading] = useState(true);
+  const [isPageJumping, setIsPageJumping] = useState(false);
   const [error, setError] = useState(null);
   const [pdfDoc, setPdfDoc] = useState(null);
   const [pageInput, setPageInput] = useState(''); // for the jump-to-page field
   const [isEditingPage, setIsEditingPage] = useState(false);
   
-  const { updateProgress, updateChapterProgress } = useLibrary();
+  const { readingBooks, updateProgress, updateChapterProgress } = useLibrary();
 
   const canvasRef = useRef(null);
+  const activePdfTaskRef = useRef(null);
+  const activePdfDocRef = useRef(null);
+  const activeRenderTaskRef = useRef(null);
+
+  const resolveStartingBookPage = (totalPages) => {
+    if (!totalPages || totalPages <= 1) return 0;
+    const explicitPage = parseInt(searchParams.get('page') || '', 10);
+    if (!Number.isNaN(explicitPage) && explicitPage >= 1) {
+      return Math.min(explicitPage - 1, totalPages - 1);
+    }
+    const saved = (readingBooks || []).find(
+      (b) =>
+        (b.olid && bookId && b.olid === bookId) ||
+        (b.title && b.title.toLowerCase() === title.toLowerCase())
+    );
+    if (saved && Number(saved.currentPage) > 1) {
+      return Math.min(Number(saved.currentPage) - 1, totalPages - 1);
+    }
+    return 0;
+  };
 
   const handlePageInputCommit = () => {
     const num = parseInt(pageInput, 10);
@@ -103,9 +124,30 @@ export default function Reader() {
 
   // Initialize
   useEffect(() => {
+    let cancelled = false;
+
+    const cleanupPdf = () => {
+      if (activeRenderTaskRef.current) {
+        try { activeRenderTaskRef.current.cancel(); } catch {}
+        activeRenderTaskRef.current = null;
+      }
+      if (activePdfTaskRef.current) {
+        try { activePdfTaskRef.current.destroy(); } catch {}
+        activePdfTaskRef.current = null;
+      }
+      if (activePdfDocRef.current) {
+        try { activePdfDocRef.current.destroy(); } catch {}
+        activePdfDocRef.current = null;
+      }
+    };
+
     const loadContent = async () => {
       setIsLoading(true);
       setError(null);
+      if (type !== 'manga') {
+        cleanupPdf();
+        setPdfDoc(null);
+      }
       try {
         const cleanTitle = title.split(/[-(:]/)[0].trim(); // Clean title of subtitles
         
@@ -115,9 +157,16 @@ export default function Reader() {
           if (window.pdfjsLib) {
             window.pdfjsLib.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js`;
             const loadingTask = window.pdfjsLib.getDocument({ data: window.localPdfData });
+            activePdfTaskRef.current = loadingTask;
             const pdf = await loadingTask.promise;
+            if (cancelled) {
+              pdf.destroy();
+              return;
+            }
+            activePdfDocRef.current = pdf;
             setPdfDoc(pdf);
             setPages(Array(pdf.numPages).fill('pdf-page'));
+            setCurrentPage(resolveStartingBookPage(pdf.numPages));
           } else {
              throw new Error("PDF.js library not loaded");
           }
@@ -154,6 +203,7 @@ export default function Reader() {
           if (!archivePdfUrl) {
             const author = searchParams.get('author') || '';
             const result = await resolveArchiveBook({ title, author, olid: bookId, type: 'pdf' });
+            if (cancelled) return;
             if (result.status !== 'available') {
               throw new Error(result.message || `No verified PDF found for "${cleanTitle}" on Internet Archive.`);
             }
@@ -166,26 +216,48 @@ export default function Reader() {
             expectedScanPages = result.pageCount || null;
           }
           
-          // 2. Fetch PDF through our backend proxy to bypass CORS
+          // 2. Stream PDF via HTTP Range slices through our backend proxy (instant Page 1 + background auto-fetch)
           const proxyUrl = `http://localhost:5000/api/proxy-pdf?url=${encodeURIComponent(archivePdfUrl)}`;
           
           if (window.pdfjsLib) {
             window.pdfjsLib.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js`;
             
             try {
-              const pdfResponse = await fetch(proxyUrl);
-              if (!pdfResponse.ok) throw new Error(`Proxy returned HTTP ${pdfResponse.status}`);
-              const pdfBytes = await pdfResponse.arrayBuffer();
-              const loadingTask = window.pdfjsLib.getDocument({ data: pdfBytes });
-              const pdf = await loadingTask.promise;
+              let pdf;
+              try {
+                const streamingTask = window.pdfjsLib.getDocument({
+                  url: proxyUrl,
+                  rangeChunkSize: 131072, // 128 KB HTTP Range slices for ~0.5-1s open & instant page jumps
+                  disableAutoFetch: false, // continue streaming remaining pages in background for 0ms turns
+                  disableStream: false,
+                });
+                activePdfTaskRef.current = streamingTask;
+                pdf = await streamingTask.promise;
+              } catch (streamErr) {
+                if (cancelled) return;
+                console.warn('[Reader] Range stream fallback to buffer:', streamErr);
+                const pdfResponse = await fetch(proxyUrl);
+                if (!pdfResponse.ok) throw new Error(`Proxy returned HTTP ${pdfResponse.status}`);
+                const pdfBytes = await pdfResponse.arrayBuffer();
+                const fallbackTask = window.pdfjsLib.getDocument({ data: pdfBytes });
+                activePdfTaskRef.current = fallbackTask;
+                pdf = await fallbackTask.promise;
+              }
+
+              if (cancelled) {
+                pdf.destroy();
+                return;
+              }
 
               // 3. Final check: real PDF page count vs. the verified scan page count
               if (expectedScanPages && Math.abs(pdf.numPages - expectedScanPages) > Math.max(10, expectedScanPages * 0.2)) {
                 console.warn(`[Reader] PDF has ${pdf.numPages} pages, verified scan has ${expectedScanPages}`);
               }
 
+              activePdfDocRef.current = pdf;
               setPdfDoc(pdf);
               setPages(Array(pdf.numPages).fill('pdf-page'));
+              setCurrentPage(resolveStartingBookPage(pdf.numPages));
             } catch (pdfErr) {
                console.error("PDF fetch failed:", pdfErr);
                throw new Error(`Could not load PDF for "${cleanTitle}". Try using the Upload PDF button to load a local file instead.`);
@@ -204,6 +276,7 @@ export default function Reader() {
             throw new Error(`No English Gutenberg text found for "${cleanTitle}".`);
           }
           const rawText = await getGutenbergText(targetTextUrl);
+          if (cancelled) return;
           if (!rawText) {
             throw new Error(`Could not load text content for "${cleanTitle}".`);
           }
@@ -212,26 +285,52 @@ export default function Reader() {
             throw new Error(`Text content was empty for "${cleanTitle}".`);
           }
           setPages(textPages);
+          setCurrentPage(resolveStartingBookPage(textPages.length));
         } else if (type === 'ia-embed') {
           setPages(['ia-embed']);
         }
       } catch (err) {
-        console.error(err);
-        setError(`Failed to load ${type} content: ` + err.message);
+        if (!cancelled) {
+          console.error(err);
+          setError(`Failed to load ${type} content: ` + err.message);
+        }
       } finally {
-        setIsLoading(false);
+        if (!cancelled) {
+          setIsLoading(false);
+        }
       }
     };
 
     loadContent();
+    return () => {
+      cancelled = true;
+      if (type !== 'manga') {
+        cleanupPdf();
+      }
+    };
   }, [bookId, type, title, passedChapterIds]);
 
-  // Render PDF page when currentPage changes
+  // Render PDF page when currentPage changes + pre-decode next 3 pages in worker cache
   useEffect(() => {
     if ((type === 'pdf' || type === 'local-pdf') && pdfDoc && canvasRef.current) {
+      let cancelled = false;
+      let spinnerTimer = null;
+
+      if (activeRenderTaskRef.current) {
+        try { activeRenderTaskRef.current.cancel(); } catch {}
+        activeRenderTaskRef.current = null;
+      }
+
       const renderPage = async () => {
+        spinnerTimer = setTimeout(() => {
+          if (!cancelled) setIsPageJumping(true);
+        }, 180);
+
         try {
-          const page = await pdfDoc.getPage(currentPage + 1);
+          const targetPageNumber = Math.min(Math.max(1, currentPage + 1), pdfDoc.numPages);
+          const page = await pdfDoc.getPage(targetPageNumber);
+          if (cancelled || !canvasRef.current) return;
+
           const canvas = canvasRef.current;
           const context = canvas.getContext('2d');
           
@@ -240,17 +339,44 @@ export default function Reader() {
           canvas.height = viewport.height;
           canvas.width = viewport.width;
 
-          const renderContext = {
+          const renderTask = page.render({
             canvasContext: context,
-            viewport: viewport
-          };
+            viewport: viewport,
+          });
+          activeRenderTaskRef.current = renderTask;
           
-          await page.render(renderContext).promise;
+          await renderTask.promise;
+          if (cancelled) return;
+
+          // Pre-fetch & parse the next 3 pages ahead in the background so turning pages (e.g. 30 -> 31) is 0ms
+          for (let ahead = 1; ahead <= 3; ahead++) {
+            const nextNum = targetPageNumber + ahead;
+            if (nextNum <= pdfDoc.numPages) {
+              pdfDoc
+                .getPage(nextNum)
+                .then((p) => p.getOperatorList())
+                .catch(() => {});
+            }
+          }
         } catch (err) {
-          console.error("Error rendering PDF page", err);
+          if (err?.name !== 'RenderingCancelledException' && !cancelled) {
+            console.error("Error rendering PDF page", err);
+          }
+        } finally {
+          clearTimeout(spinnerTimer);
+          if (!cancelled) setIsPageJumping(false);
         }
       };
+
       renderPage();
+      return () => {
+        cancelled = true;
+        clearTimeout(spinnerTimer);
+        if (activeRenderTaskRef.current) {
+          try { activeRenderTaskRef.current.cancel(); } catch {}
+          activeRenderTaskRef.current = null;
+        }
+      };
     }
   }, [currentPage, pdfDoc, type]);
 
@@ -430,13 +556,21 @@ export default function Reader() {
                 </div>
               </div>
             ) : (
-              <canvas 
-                ref={canvasRef}
-                className="max-w-full max-h-full object-contain shadow-2xl bg-white transition-all duration-300"
-                style={{
-                  filter: theme === 'dark' ? 'invert(0.9) hue-rotate(180deg) contrast(1.2)' : theme === 'sepia' ? 'sepia(0.5)' : 'none',
-                }}
-              />
+              <div className="relative flex items-center justify-center w-full h-full">
+                <canvas 
+                  ref={canvasRef}
+                  className="max-w-full max-h-full object-contain shadow-2xl bg-white transition-all duration-300"
+                  style={{
+                    filter: theme === 'dark' ? 'invert(0.9) hue-rotate(180deg) contrast(1.2)' : theme === 'sepia' ? 'sepia(0.5)' : 'none',
+                  }}
+                />
+                {isPageJumping && (
+                  <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 rounded-full bg-black/75 text-white px-3.5 py-1.5 text-xs font-medium shadow-lg backdrop-blur-sm">
+                    <span className="material-symbols-outlined animate-spin text-[15px]">progress_activity</span>
+                    <span>Loading page {currentPage + 1}...</span>
+                  </div>
+                )}
+              </div>
             )
           ) : null}
         </div>

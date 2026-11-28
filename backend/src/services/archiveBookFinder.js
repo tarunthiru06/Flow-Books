@@ -20,6 +20,8 @@
  * "restricted" so the UI can send the user to the official IA borrow flow.
  * ---------------------------------------------------------------------------
  */
+const fs = require('fs');
+const path = require('path');
 const detector = require('./bookDetector');
 
 const {
@@ -29,12 +31,20 @@ const {
 
 const IA = 'https://archive.org';
 const OL = 'https://openlibrary.org';
-const TIMEOUT_MS = 20_000;
-const CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+const TIMEOUT_MS = 8_000;
+const OL_TIMEOUT_MS = 3_500;
+const IA_SEARCH_TIMEOUT_MS = 5_500;
+const IA_META_TIMEOUT_MS = 4_500;
+const TEXT_SAMPLE_TIMEOUT_MS = 3_500;
+const HEAD_TIMEOUT_MS = 4_000;
+const CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours (in-memory fallback / not_found)
+const PERSISTENT_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days for verified available books
 const MAX_CANDIDATES_TO_INSPECT = 6;
 const TEXT_SAMPLE_BYTES = 12_000;
 const RESTRICTED_COLLECTIONS = new Set(['inlibrary', 'printdisabled', 'lendinglibrary']);
 const USER_AGENT = 'FolioBookExplorer/1.0 (book detection service)';
+// Use .cache extension so nodemon (which watches .js/.json by default) never restarts on cache writes
+const VERIFIED_CACHE_FILE = path.join(__dirname, '../../data/verified-books.cache');
 
 // ---------------------------------------------------------------------------
 // HTTP helpers
@@ -54,8 +64,8 @@ async function http(url, { timeout = TIMEOUT_MS, headers = {}, ...opts } = {}) {
   }
 }
 
-async function getJson(url) {
-  const res = await http(url);
+async function getJson(url, timeout = TIMEOUT_MS) {
+  const res = await http(url, { timeout });
   if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
   return res.json();
 }
@@ -74,30 +84,36 @@ function isRestricted(doc) {
 }
 
 // ---------------------------------------------------------------------------
-// Step 1 — OpenLibrary: exact IA edition ids + expected page count
+// Step 1 — OpenLibrary: exact IA edition ids + expected page count (parallel)
 // ---------------------------------------------------------------------------
 async function lookupOpenLibrary({ title, author, olid }) {
   const out = { iaIds: [], expectedPages: null, author: null, workTitle: null };
 
-  if (olid && /^OL\d+M$/i.test(olid)) {
-    try {
-      const ed = await getJson(`${OL}/books/${olid}.json`);
-      if (ed.ocaid) out.iaIds.push(ed.ocaid); // IA scan of this exact edition
-      out.expectedPages = ed.number_of_pages || null;
-      out.workTitle = ed.title || null;
-    } catch (e) {
-      console.warn(`[bookFinder] OL edition lookup failed: ${e.message}`);
-    }
+  const editionPromise = (olid && /^OL\d+M$/i.test(olid))
+    ? getJson(`${OL}/books/${olid}.json`, OL_TIMEOUT_MS)
+    : Promise.resolve(null);
+
+  const searchParams = new URLSearchParams({
+    title: mainTitleOf(title),
+    fields: 'key,title,author_name,ia,number_of_pages_median',
+    limit: '5',
+  });
+  if (authorLastName(author)) searchParams.set('author', author);
+  const searchPromise = getJson(`${OL}/search.json?${searchParams}`, OL_TIMEOUT_MS);
+
+  const [edRes, searchRes] = await Promise.allSettled([editionPromise, searchPromise]);
+
+  if (edRes.status === 'fulfilled' && edRes.value) {
+    const ed = edRes.value;
+    if (ed.ocaid) out.iaIds.push(ed.ocaid); // IA scan of this exact edition
+    out.expectedPages = ed.number_of_pages || null;
+    out.workTitle = ed.title || null;
+  } else if (edRes.status === 'rejected') {
+    console.warn(`[bookFinder] OL edition lookup failed: ${edRes.reason?.message}`);
   }
 
-  try {
-    const params = new URLSearchParams({
-      title: mainTitleOf(title),
-      fields: 'key,title,author_name,ia,number_of_pages_median',
-      limit: '5',
-    });
-    if (authorLastName(author)) params.set('author', author);
-    const data = await getJson(`${OL}/search.json?${params}`);
+  if (searchRes.status === 'fulfilled' && searchRes.value) {
+    const data = searchRes.value;
     const docs = (data.docs || [])
       .map((d) => ({ d, s: titleSimilarity(title, d.title) }))
       .sort((a, b) => b.s - a.s);
@@ -108,8 +124,8 @@ async function lookupOpenLibrary({ title, author, olid }) {
       out.author = Array.isArray(best.author_name) ? best.author_name.join('; ') : null;
       out.workTitle = out.workTitle || best.title;
     }
-  } catch (e) {
-    console.warn(`[bookFinder] OL search failed: ${e.message}`);
+  } else if (searchRes.status === 'rejected') {
+    console.warn(`[bookFinder] OL search failed: ${searchRes.reason?.message}`);
   }
 
   out.iaIds = [...new Set(out.iaIds)].slice(0, 40);
@@ -125,7 +141,7 @@ async function iaSearch(q, rows = 25) {
   const p = new URLSearchParams({ q, rows: String(rows), output: 'json' });
   SEARCH_FIELDS.forEach((f) => p.append('fl[]', f));
   p.append('sort[]', 'downloads desc');
-  const data = await getJson(`${IA}/advancedsearch.php?${p}`);
+  const data = await getJson(`${IA}/advancedsearch.php?${p}`, IA_SEARCH_TIMEOUT_MS);
   return data.response?.docs || [];
 }
 
@@ -170,12 +186,13 @@ function pickPdf(files) {
     return true;
   });
   const rank = (f) => {
-    if (f.format === 'Text PDF') return 0;
-    if (f.format === 'Additional Text PDF') return 1; // fast, OCR-layered derivative
-    if (f.source === 'original') return 2;
-    return 3;
+    if (f.format === 'Additional Text PDF') return 0; // compressed OCR-layered derivative of the same scan (~85% smaller)
+    if (f.format === 'Black and White PDF') return 1; // lightweight B&W derivative of the same scan
+    if (f.format === 'Text PDF') return 2;
+    if (f.source === 'original') return 3;
+    return 4;
   };
-  const stemOf = (name) => String(name).replace(/_text\.pdf$|\.pdf$/i, '');
+  const stemOf = (name) => String(name).replace(/_(?:text|bw)\.pdf$|\.pdf$/i, '');
   // Natural sort by base stem first (so multi-part items pick Vol/Issue 1 before 10/24), then format rank
   return pdfs.sort((a, b) => (
     stemOf(a.name).localeCompare(stemOf(b.name), undefined, { numeric: true, sensitivity: 'base' })
@@ -188,7 +205,7 @@ async function fetchTextSample(identifier, fileName) {
   try {
     const res = await http(`${IA}/download/${encodeURIComponent(identifier)}/${encodeURIComponent(fileName)}`, {
       headers: { Range: `bytes=0-${TEXT_SAMPLE_BYTES - 1}` },
-      timeout: 15_000,
+      timeout: TEXT_SAMPLE_TIMEOUT_MS,
     });
     if (!res.ok) return '';
     const text = await res.text();
@@ -205,7 +222,7 @@ async function fetchPdfPageCount(identifier, files, pdfStem) {
     || files.find(isPageJson);
   if (!pgFile) return null;
   try {
-    const data = await getJson(`${IA}/download/${encodeURIComponent(identifier)}/${encodeURIComponent(pgFile.name)}`);
+    const data = await getJson(`${IA}/download/${encodeURIComponent(identifier)}/${encodeURIComponent(pgFile.name)}`, TEXT_SAMPLE_TIMEOUT_MS);
     return Array.isArray(data?.pages) && data.pages.length ? data.pages.length : null;
   } catch {
     return null;
@@ -214,7 +231,7 @@ async function fetchPdfPageCount(identifier, files, pdfStem) {
 
 async function inspectCandidate(cand) {
   const id = cand.doc.identifier;
-  const meta = await getJson(`${IA}/metadata/${encodeURIComponent(id)}`);
+  const meta = await getJson(`${IA}/metadata/${encodeURIComponent(id)}`, IA_META_TIMEOUT_MS);
   if (meta.is_dark || !Array.isArray(meta.files)) return null;
 
   const m = meta.metadata || {};
@@ -223,7 +240,7 @@ async function inspectCandidate(cand) {
   const pdf = pickPdf(meta.files);
   if (!pdf) return null;
 
-  const pdfStem = pdf.name.replace(/_text\.pdf$|\.pdf$/i, '');
+  const pdfStem = pdf.name.replace(/_(?:text|bw)\.pdf$|\.pdf$/i, '');
   const isTxt = (f) => f.format === 'DjVuTXT' || /_djvu\.txt$/i.test(f.name);
   const txtFile = meta.files.find((f) => f.name === `${pdfStem}_djvu.txt`)
     || meta.files.find((f) => isTxt(f) && f.name.startsWith(`${pdfStem}_`))
@@ -262,7 +279,7 @@ async function inspectCandidate(cand) {
 // ---------------------------------------------------------------------------
 async function isDownloadable(url) {
   try {
-    const res = await http(url, { method: 'HEAD', timeout: 15_000 });
+    const res = await http(url, { method: 'HEAD', timeout: HEAD_TIMEOUT_MS });
     return res.ok;
   } catch {
     return false;
@@ -270,9 +287,48 @@ async function isDownloadable(url) {
 }
 
 // ---------------------------------------------------------------------------
-// Public API
+// Public API + Persistent Verified Cache
 // ---------------------------------------------------------------------------
 const cache = new Map();
+const inFlight = new Map();
+
+(function loadPersistentCache() {
+  try {
+    if (fs.existsSync(VERIFIED_CACHE_FILE)) {
+      const raw = JSON.parse(fs.readFileSync(VERIFIED_CACHE_FILE, 'utf8'));
+      const now = Date.now();
+      for (const [key, entry] of Object.entries(raw || {})) {
+        if (entry && entry.expiry > now && entry.data?.status === 'available') {
+          cache.set(key, entry);
+        }
+      }
+    }
+  } catch (e) {
+    console.warn(`[bookFinder] Could not load persistent cache: ${e.message}`);
+  }
+})();
+
+let persistTimer = null;
+function schedulePersistCache() {
+  if (persistTimer) return;
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    try {
+      const dir = path.dirname(VERIFIED_CACHE_FILE);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      const now = Date.now();
+      const serializable = {};
+      for (const [key, entry] of cache.entries()) {
+        if (entry && entry.expiry > now && entry.data?.status === 'available') {
+          serializable[key] = entry;
+        }
+      }
+      fs.writeFileSync(VERIFIED_CACHE_FILE, JSON.stringify(serializable, null, 2));
+    } catch (e) {
+      console.warn(`[bookFinder] Could not persist cache: ${e.message}`);
+    }
+  }, 500);
+}
 
 /**
  * Find + verify the correct Internet Archive edition for a book.
@@ -285,90 +341,107 @@ async function findBook({ title, author, olid, lang = 'eng', allowComic = false 
   const hit = cache.get(cacheKey);
   if (hit && Date.now() < hit.expiry) return { ...hit.data, cached: true };
 
-  const started = Date.now();
-  const ol = await lookupOpenLibrary({ title, author, olid });
-  const combinedAuthor = [author, ol.author].filter((a) => a && !/unknown/i.test(a)).join('; ') || null;
-  const ctx = {
-    title: title.trim(),
-    mainTitle: mainTitleOf(title),
-    author: combinedAuthor,
-    lang: normalizeLang(lang) || 'eng',
-    expectedPages: ol.expectedPages,
-    allowComic: !!allowComic,
-  };
+  if (inFlight.has(cacheKey)) {
+    return inFlight.get(cacheKey);
+  }
 
-  // Step 3 — heuristic pre-score + cheap rejection
-  const docs = await gatherCandidates(ctx, ol.iaIds);
-  const scored = docs
-    .map((doc) => ({ doc, restricted: isRestricted(doc), ...preScore(doc, ctx) }))
-    .sort((a, b) => b.score - a.score);
+  const runPromise = (async () => {
+    const started = Date.now();
+    const ol = await lookupOpenLibrary({ title, author, olid });
+    const combinedAuthor = [author, ol.author].filter((a) => a && !/unknown/i.test(a)).join('; ') || null;
+    const ctx = {
+      title: title.trim(),
+      mainTitle: mainTitleOf(title),
+      author: combinedAuthor,
+      lang: normalizeLang(lang) || 'eng',
+      expectedPages: ol.expectedPages,
+      allowComic: !!allowComic,
+    };
 
-  const rejected = [];
-  const plausible = scored.filter((c) => {
-    const reason = prefilterReason(c);
-    if (reason) rejected.push({ identifier: c.doc.identifier, reason });
-    return !reason;
-  });
+    // Step 3 — heuristic pre-score + cheap rejection
+    const docs = await gatherCandidates(ctx, ol.iaIds);
+    const scored = docs
+      .map((doc) => ({ doc, restricted: isRestricted(doc), ...preScore(doc, ctx) }))
+      .sort((a, b) => b.score - a.score);
 
-  const publicCands = plausible.filter((c) => !c.restricted).slice(0, MAX_CANDIDATES_TO_INSPECT);
-  const restrictedCands = plausible.filter((c) => c.restricted);
+    const rejected = [];
+    const plausible = scored.filter((c) => {
+      const reason = prefilterReason(c);
+      if (reason) rejected.push({ identifier: c.doc.identifier, reason });
+      return !reason;
+    });
 
-  const inspected = (await Promise.allSettled(publicCands.map((c) => inspectCandidate(c))))
-    .map((r) => (r.status === 'fulfilled' ? r.value : null))
-    .filter(Boolean);
+    const publicCands = plausible.filter((c) => !c.restricted).slice(0, MAX_CANDIDATES_TO_INSPECT);
+    const restrictedCands = plausible.filter((c) => c.restricted);
 
-  inspected.filter((c) => c.restricted).forEach((c) => restrictedCands.push(c));
-  const readable = inspected.filter((c) => !c.restricted && c.pdf);
+    const inspected = (await Promise.allSettled(publicCands.map((c) => inspectCandidate(c))))
+      .map((r) => (r.status === 'fulfilled' ? r.value : null))
+      .filter(Boolean);
 
-  // Step 5 — deterministic book detector
-  const verification = verifyCandidates(ctx, readable);
-  verification.verdicts
-    .filter((v) => !v.approved)
-    .forEach((v) => rejected.push({ identifier: v.identifier, reason: v.reason }));
+    inspected.filter((c) => c.restricted).forEach((c) => restrictedCands.push(c));
+    const readable = inspected.filter((c) => !c.restricted && c.pdf);
 
-  let chosen = null;
-  for (const approved of verification.approved) {
-    const cand = readable.find((c) => c.identifier === approved.identifier);
-    if (cand && (await isDownloadable(cand.pdf.url))) {
-      chosen = { cand, verdict: approved };
-      break;
+    // Step 5 — deterministic book detector (all 6 candidates preserved)
+    const verification = verifyCandidates(ctx, readable);
+    verification.verdicts
+      .filter((v) => !v.approved)
+      .forEach((v) => rejected.push({ identifier: v.identifier, reason: v.reason }));
+
+    let chosen = null;
+    for (const approved of verification.approved) {
+      const cand = readable.find((c) => c.identifier === approved.identifier);
+      if (cand && (await isDownloadable(cand.pdf.url))) {
+        chosen = { cand, verdict: approved };
+        break;
+      }
+      rejected.push({ identifier: approved.identifier, reason: 'PDF not downloadable' });
     }
-    rejected.push({ identifier: approved.identifier, reason: 'PDF not downloadable' });
+
+    const query = { title: ctx.title, author: ctx.author || null, lang: ctx.lang, expectedPages: ctx.expectedPages };
+    let result;
+
+    if (chosen) {
+      const { cand, verdict } = chosen;
+      const { detectedLanguage, signals, ...verdictSummary } = verdict;
+      result = {
+        status: 'available',
+        query,
+        identifier: cand.identifier,
+        title: cand.iaTitle,
+        creator: cand.creator,
+        year: cand.year,
+        language: detectedLanguage.lang || cand.metaLanguages?.[0] || null,
+        pageCount: cand.imagecount,
+        pdf: cand.pdf,
+        verification: { method: verification.method, ...verdictSummary, signals },
+      };
+    } else {
+      result = {
+        status: 'not_found',
+        query,
+        message: `No verified, freely downloadable English edition of "${ctx.title}" was found on the Internet Archive.`,
+      };
+    }
+
+    result.candidatesFound = docs.length;
+    result.candidatesInspected = readable.length;
+    result.rejected = rejected.slice(0, 10);
+    result.tookMs = Date.now() - started;
+
+    const ttl = result.status === 'available' ? PERSISTENT_CACHE_TTL_MS : CACHE_TTL_MS;
+    cache.set(cacheKey, { data: result, expiry: Date.now() + ttl });
+    if (result.status === 'available') {
+      schedulePersistCache();
+    }
+    return result;
+  })();
+
+  inFlight.set(cacheKey, runPromise);
+  try {
+    return await runPromise;
+  } finally {
+    inFlight.delete(cacheKey);
   }
-
-  const query = { title: ctx.title, author: ctx.author || null, lang: ctx.lang, expectedPages: ctx.expectedPages };
-  let result;
-
-  if (chosen) {
-    const { cand, verdict } = chosen;
-    const { detectedLanguage, signals, ...verdictSummary } = verdict;
-    result = {
-      status: 'available',
-      query,
-      identifier: cand.identifier,
-      title: cand.iaTitle,
-      creator: cand.creator,
-      year: cand.year,
-      language: detectedLanguage.lang || cand.metaLanguages?.[0] || null,
-      pageCount: cand.imagecount,
-      pdf: cand.pdf,
-      verification: { method: verification.method, ...verdictSummary, signals },
-    };
-  } else {
-    result = {
-      status: 'not_found',
-      query,
-      message: `No verified, freely downloadable English edition of "${ctx.title}" was found on the Internet Archive.`,
-    };
-  }
-
-  result.candidatesFound = docs.length;
-  result.candidatesInspected = readable.length;
-  result.rejected = rejected.slice(0, 10);
-  result.tookMs = Date.now() - started;
-
-  cache.set(cacheKey, { data: result, expiry: Date.now() + CACHE_TTL_MS });
-  return result;
 }
 
 module.exports = {

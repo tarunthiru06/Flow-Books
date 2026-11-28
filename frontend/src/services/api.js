@@ -15,6 +15,8 @@ export const getTrendingBooks = async () => {
 };
 
 const availabilityCache = new Map();
+const inFlightAvailability = new Map();
+const hoverPrefetchTimers = new Map();
 
 export const getBooksByCategory = async (categoryName, limit) => {
   try {
@@ -54,6 +56,13 @@ export const searchBooks = async (query) => {
         }
       }
     });
+    // Also pre-warm top 2 non-manga book results in the background so opening a searched book is near-instant
+    (list || [])
+      .filter((b) => b && !b.isManga && b.title)
+      .slice(0, 2)
+      .forEach((b) => {
+        checkArchiveAvailability(b.title, b.author || '', b.olid || 'unknown', 'pdf').catch(() => {});
+      });
     return list;
   } catch (error) {
     console.error('Error searching books:', error);
@@ -108,40 +117,86 @@ export const checkArchiveAvailability = async (title, author, olid, type = 'pdf'
   if (availabilityCache.has(key)) {
     return availabilityCache.get(key);
   }
-  try {
-    const result = await resolveArchiveBook({ title, author, olid, type, includePages: false });
-    if (result.status === 'available') {
-      const avail = {
-        isAvailable: true,
-        format: result.format || (result.pdf?.url ? 'pdf' : type),
-        identifier: result.identifier,
-        chapterId: result.chapterId || null,
-        chapterNumber: result.chapterNumber || null,
-        volumeNumber: result.volumeNumber || null,
-        pdfUrl: result.pdf?.url || null,
-        textUrl: result.textUrl || null,
-        source: result.source || 'archive',
-        pages: result.pages || null,
-        pageCount: result.pageCount,
-        volumes: result.volumes || [],
-        totalVolumes: result.totalVolumes || 0,
-        totalChapters: result.totalChapters || 0,
-        totalSeriesPages: result.totalSeriesPages || 0,
-        coverUrl: result.coverUrl || null,
-        description: result.description || '',
-        seriesStatus: result.seriesStatus || 'Ongoing',
-        year: result.year || null,
-        genres: result.genres || [],
-        author: result.author || author || '',
-        verification: result.verification,
-      };
-      availabilityCache.set(key, avail);
-      return avail;
+  if (type !== 'manga' && inFlightAvailability.has(key)) {
+    return inFlightAvailability.get(key);
+  }
+
+  const runCheck = async () => {
+    try {
+      const result = await resolveArchiveBook({ title, author, olid, type, includePages: false });
+      if (result.status === 'available') {
+        const avail = {
+          isAvailable: true,
+          format: result.format || (result.pdf?.url ? 'pdf' : type),
+          identifier: result.identifier,
+          chapterId: result.chapterId || null,
+          chapterNumber: result.chapterNumber || null,
+          volumeNumber: result.volumeNumber || null,
+          pdfUrl: result.pdf?.url || null,
+          textUrl: result.textUrl || null,
+          source: result.source || 'archive',
+          pages: result.pages || null,
+          pageCount: result.pageCount,
+          volumes: result.volumes || [],
+          totalVolumes: result.totalVolumes || 0,
+          totalChapters: result.totalChapters || 0,
+          totalSeriesPages: result.totalSeriesPages || 0,
+          coverUrl: result.coverUrl || null,
+          description: result.description || '',
+          seriesStatus: result.seriesStatus || 'Ongoing',
+          year: result.year || null,
+          genres: result.genres || [],
+          author: result.author || author || '',
+          verification: result.verification,
+        };
+        availabilityCache.set(key, avail);
+        return avail;
+      }
+      return { isAvailable: false, message: result.message };
+    } catch (error) {
+      console.error('Error checking archive availability:', error);
+      return { isAvailable: false };
     }
-    return { isAvailable: false, message: result.message };
-  } catch (error) {
-    console.error('Error checking archive availability:', error);
-    return { isAvailable: false };
+  };
+
+  if (type === 'manga') {
+    return runCheck();
+  }
+
+  const promise = runCheck().finally(() => {
+    inFlightAvailability.delete(key);
+  });
+  inFlightAvailability.set(key, promise);
+  return promise;
+};
+
+/**
+ * Lightweight debounced hover pre-resolver strictly for regular books (ignores manga).
+ */
+export const prefetchBookOnHover = (book, categorySlug = '') => {
+  if (!book || book.isManga || !book.title) return;
+  const slug = String(categorySlug || '').toLowerCase();
+  if (slug === 'manga-graphic-novels' || slug === 'manga') return;
+
+  const key = `pdf:${book.olid || ''}:${book.title.toLowerCase()}`;
+  if (availabilityCache.has(key) || inFlightAvailability.has(key) || hoverPrefetchTimers.has(key)) {
+    return;
+  }
+
+  const timer = setTimeout(() => {
+    hoverPrefetchTimers.delete(key);
+    checkArchiveAvailability(book.title, book.author || '', book.olid || 'unknown', 'pdf').catch(() => {});
+  }, 160);
+  hoverPrefetchTimers.set(key, timer);
+};
+
+export const cancelBookHoverPrefetch = (book) => {
+  if (!book || !book.title) return;
+  const key = `pdf:${book.olid || ''}:${book.title.toLowerCase()}`;
+  const timer = hoverPrefetchTimers.get(key);
+  if (timer) {
+    clearTimeout(timer);
+    hoverPrefetchTimers.delete(key);
   }
 };
 

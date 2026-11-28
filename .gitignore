@@ -9,4 +9,6 @@ backend/.env.*
 frontend/.env
 frontend/.env.*
 !frontend/.env.example
+backend/data/verified-books.cache
+backend/data/verified-books-cache.json
 .DS_Store

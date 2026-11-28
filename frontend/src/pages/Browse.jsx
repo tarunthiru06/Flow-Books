@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { resolveImageUrl } from '../components/BookCover';
-import { getTrendingBooks, getBooksByCategory } from '../services/api';
+import { getTrendingBooks, getBooksByCategory, prefetchBookOnHover, cancelBookHoverPrefetch } from '../services/api';
 import { useLibrary } from '../context/LibraryContext';
 import { buildBookDetailUrl } from '../utils/mangaDetection';
 
@@ -666,6 +666,8 @@ export default function Browse() {
               return (
                 <div
                   key={book.olid || `${book.title}-${idx}`}
+                  onMouseEnter={() => prefetchBookOnHover(book, activeSlug)}
+                  onMouseLeave={() => cancelBookHoverPrefetch(book)}
                   onClick={() => navigate(buildBookDetailUrl(book, activeSlug))}
                   className="flex flex-col group cursor-pointer"
                 >
@@ -776,6 +778,8 @@ export default function Browse() {
               return (
                 <div
                   key={book.olid || `${book.title}-more-${idx}`}
+                  onMouseEnter={() => prefetchBookOnHover(book, activeSlug)}
+                  onMouseLeave={() => cancelBookHoverPrefetch(book)}
                   onClick={() => navigate(buildBookDetailUrl(book, activeSlug))}
                   className="flex flex-col group cursor-pointer"
                 >

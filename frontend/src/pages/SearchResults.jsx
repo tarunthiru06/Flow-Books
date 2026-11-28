@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import BookSkeleton from '../components/BookSkeleton';
 import BookCover from '../components/BookCover';
-import { searchBooks } from '../services/api';
+import { searchBooks, prefetchBookOnHover, cancelBookHoverPrefetch } from '../services/api';
 import { useLibrary } from '../context/LibraryContext';
 import { buildBookDetailUrl } from '../utils/mangaDetection';
 import { scrollPageToTopInstant } from '../components/ScrollToTop';
@@ -52,6 +52,8 @@ export default function SearchResults() {
           books.map(book => (
             <div 
               key={book.olid || book.title} 
+              onMouseEnter={() => prefetchBookOnHover(book)}
+              onMouseLeave={() => cancelBookHoverPrefetch(book)}
               onClick={() => {
                 navigate(buildBookDetailUrl(book));
               }}

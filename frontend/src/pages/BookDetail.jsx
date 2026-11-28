@@ -51,6 +51,7 @@ export default function BookDetail() {
   const passedCover = searchParams.get('cover') || null;
 
   const {
+    readingBooks,
     toggleSaveBook,
     isSaved,
     chapterProgress,
@@ -398,6 +399,33 @@ export default function BookDetail() {
   // Non-Manga Book Detail Layout (preserved cleanly)
   // -------------------------------------------------------------------------
   if (!isManga) {
+    const savedBookProgress = (readingBooks || []).find(
+      (b) =>
+        (b.olid && bookId && b.olid === bookId) ||
+        (b.title && b.title.toLowerCase() === title.toLowerCase())
+    );
+    const savedResumePage =
+      Number(savedBookProgress?.currentPage) > 1 ? Number(savedBookProgress.currentPage) : null;
+
+    const openNonMangaReader = (startPage = null) => {
+      const readerType = availability.format || type;
+      const p = new URLSearchParams({ type: readerType, title });
+      if (displayAuthor) p.set('author', displayAuthor);
+      if (coverUrl) p.set('cover', coverUrl);
+      if (availability.identifier) p.set('iaId', availability.identifier);
+      if (availability.pdfUrl) p.set('pdf', availability.pdfUrl);
+      if (availability.textUrl) p.set('textUrl', availability.textUrl);
+      if (availability.pageCount) p.set('pages', String(availability.pageCount));
+      if (startPage) p.set('page', String(startPage));
+      if (Array.isArray(availability.pages) && availability.pages.length) {
+        window.verifiedMangaPages = {
+          key: `${bookId}:${title}`,
+          pages: availability.pages,
+        };
+      }
+      navigate(`/read/${bookId}?${p}`);
+    };
+
     return (
       <div className="w-full max-w-4xl mx-auto px-4 py-8 flex-1">
         <button
@@ -445,29 +473,23 @@ export default function BookDetail() {
                 </div>
               ) : availability.isAvailable ? (
                 <div className="flex flex-col gap-3 w-full">
-                  <button
-                    onClick={() => {
-                      const readerType = availability.format || type;
-                      const p = new URLSearchParams({ type: readerType, title });
-                      if (displayAuthor) p.set('author', displayAuthor);
-                      if (coverUrl) p.set('cover', coverUrl);
-                      if (availability.identifier) p.set('iaId', availability.identifier);
-                      if (availability.pdfUrl) p.set('pdf', availability.pdfUrl);
-                      if (availability.textUrl) p.set('textUrl', availability.textUrl);
-                      if (availability.pageCount) p.set('pages', String(availability.pageCount));
-                      if (Array.isArray(availability.pages) && availability.pages.length) {
-                        window.verifiedMangaPages = {
-                          key: `${bookId}:${title}`,
-                          pages: availability.pages,
-                        };
-                      }
-                      navigate(`/read/${bookId}?${p}`);
-                    }}
-                    className="bg-primary text-on-primary px-8 py-3.5 rounded-full font-label-lg font-semibold hover:opacity-90 transition-all flex items-center justify-center gap-2 shadow-sm w-full md:w-auto hover:-translate-y-0.5 hover:shadow-md cursor-pointer"
-                  >
-                    <span className="material-symbols-outlined text-[22px]">menu_book</span>
-                    Read Book
-                  </button>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      onClick={() => openNonMangaReader(savedResumePage)}
+                      className="bg-primary text-on-primary px-8 py-3.5 rounded-full font-label-lg font-semibold hover:opacity-90 transition-all flex items-center justify-center gap-2 shadow-sm w-full md:w-auto hover:-translate-y-0.5 hover:shadow-md cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined text-[22px]">menu_book</span>
+                      {savedResumePage ? `Continue · Page ${savedResumePage}` : 'Read Book'}
+                    </button>
+                    {savedResumePage && (
+                      <button
+                        onClick={() => openNonMangaReader(1)}
+                        className="border border-outline-variant/50 bg-surface-container-low hover:bg-surface text-on-surface px-5 py-3.5 rounded-full font-label-md font-semibold transition-colors cursor-pointer"
+                      >
+                        Start from Page 1
+                      </button>
+                    )}
+                  </div>
                   {availability.verification && (
                     <div
                       className="bg-surface-container-low text-on-surface-variant px-4 py-3 rounded-lg text-sm border border-outline-variant/30 flex gap-2 items-start max-w-md"

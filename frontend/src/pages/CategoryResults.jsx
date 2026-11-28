@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import BookSkeleton from '../components/BookSkeleton';
 import BookCover from '../components/BookCover';
-import { getBooksByCategory } from '../services/api';
+import { getBooksByCategory, prefetchBookOnHover, cancelBookHoverPrefetch } from '../services/api';
 import { useLibrary } from '../context/LibraryContext';
 import { buildBookDetailUrl } from '../utils/mangaDetection';
 import { scrollPageToTopInstant } from '../components/ScrollToTop';
@@ -100,6 +100,8 @@ export default function CategoryResults() {
           books.map((book, idx) => (
             <div
               key={book.olid || `cat-book-${idx}`}
+              onMouseEnter={() => prefetchBookOnHover(book, categoryName)}
+              onMouseLeave={() => cancelBookHoverPrefetch(book)}
               onClick={() => navigate(buildBookDetailUrl(book, categoryName))}
               className="flex flex-col gap-2 group w-full cursor-pointer"
             >
