@@ -1,7 +1,9 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { resolveImageUrl } from '../components/BookCover';
-import { useLibrary } from '../context/LibraryContext';
+import GoogleUserMenu from '../components/GoogleUserMenu';
+import { useAuth } from '../context/AuthContext';
+import { useLibrary, getLocalDateKey } from '../context/LibraryContext';
 import { buildBookDetailUrl } from '../utils/mangaDetection';
 import { searchBooks } from '../services/api';
 
@@ -605,13 +607,17 @@ function LibraryBookCover({ book, size = 'normal', dynamicCovers = {} }) {
 
 export default function Library() {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const {
     savedBooks,
     readingBooks,
     completedBooks,
+    readingActivity,
+    chapterProgress,
     saveBook,
     removeBook,
     updateProgress,
+    moveBookToShelf,
   } = useLibrary();
 
   const [activeShelf, setActiveShelf] = useState('want'); // 'reading' | 'completed' | 'want'
@@ -698,22 +704,51 @@ export default function Library() {
     return [...byKey.values()];
   };
 
+  // Reset local transient overrides whenever active Gmail user changes
+  useEffect(() => {
+    setExtraWant([]);
+    setExtraReading([]);
+    setExtraCompleted([]);
+    setRemovedIds([]);
+  }, [user?.id]);
+
   const wantToReadList = useMemo(
-    () => mergeShelf(savedBooks, extraWant, DEFAULT_WANT_TO_READ, 'want'),
-    [savedBooks, extraWant, removedIds]
+    () =>
+      mergeShelf(
+        savedBooks,
+        extraWant,
+        user ? [] : DEFAULT_WANT_TO_READ,
+        'want'
+      ),
+    [savedBooks, extraWant, removedIds, user]
   );
 
   const currentlyReadingList = useMemo(
     () =>
-      mergeShelf(readingBooks, extraReading, DEFAULT_CURRENTLY_READING, 'reading')
-        .filter((b) => (Number(b?.pagesRead) || Number(b?.currentPage) || 0) > 5)
-        .slice(0, 3),
-    [readingBooks, extraReading, removedIds]
+      mergeShelf(
+        readingBooks,
+        extraReading,
+        user ? [] : DEFAULT_CURRENTLY_READING,
+        'reading'
+      )
+        .filter((b) =>
+          user
+            ? (Number(b?.pagesRead) || Number(b?.currentPage) || 0) >= 1
+            : (Number(b?.pagesRead) || Number(b?.currentPage) || 0) > 5
+        )
+        .slice(0, user ? 12 : 3),
+    [readingBooks, extraReading, removedIds, user]
   );
 
   const completedList = useMemo(
-    () => mergeShelf(completedBooks, extraCompleted, DEFAULT_COMPLETED, 'completed'),
-    [completedBooks, extraCompleted, removedIds]
+    () =>
+      mergeShelf(
+        completedBooks,
+        extraCompleted,
+        user ? [] : DEFAULT_COMPLETED,
+        'completed'
+      ),
+    [completedBooks, extraCompleted, removedIds, user]
   );
 
   // Automatically look up real covers for any user-saved books in localStorage that lacked a coverUrl
@@ -755,9 +790,34 @@ export default function Library() {
     };
   }, [currentlyReadingList, wantToReadList, completedList, dynamicCovers]);
 
-  const totalBooksSaved =
-    wantToReadList.length + currentlyReadingList.length + completedList.length;
-  const finishedCount = completedList.length;
+  // Automatically updates whenever the calendar year changes (2026 -> 2027 -> ...)
+  const currentYear = new Date().getFullYear();
+  const previousYear = currentYear - 1;
+
+  // "Books saved" strictly counts the user's Want to Read wishlist (not Currently Reading + Completed)
+  const totalBooksSaved = wantToReadList.length;
+
+  const { finishedCount, finishedPrevYearCount, yearComparisonLabel } = useMemo(() => {
+    let thisYr = 0;
+    let prevYr = 0;
+    completedList.forEach((b) => {
+      const ts = b.finishedAt || b.lastReadAt;
+      const yr = ts ? new Date(ts).getFullYear() : currentYear;
+      if (yr === currentYear) thisYr += 1;
+      else if (yr === previousYear) prevYr += 1;
+    });
+    const diff = thisYr - prevYr;
+    let label = `${prevYr} in ${previousYear}`;
+    if (diff > 0) label = `+${diff} vs ${previousYear}`;
+    else if (diff < 0) label = `${diff} vs ${previousYear}`;
+    else if (thisYr > 0 && prevYr === thisYr) label = `Same as ${previousYear}`;
+    return {
+      finishedCount: thisYr,
+      finishedPrevYearCount: prevYr,
+      yearComparisonLabel: label,
+    };
+  }, [completedList, currentYear, previousYear]);
+
   const readingGoalTarget = 12;
   const readingGoalFilled = Math.min(readingGoalTarget, finishedCount);
   const readingGoalPct = Math.min(
@@ -765,12 +825,115 @@ export default function Library() {
     Math.round((finishedCount / readingGoalTarget) * 100)
   );
 
-  // Featured currently reading book (defaults to Klara and the Sun)
-  const featuredReading = currentlyReadingList[0] || DEFAULT_CURRENTLY_READING[0];
-  const featuredPct = featuredReading.progress || 68;
-  const featuredTotalPages = featuredReading.pages || 303;
+  // Build real daily reading activity (merging explicit daily logs + backfilled timestamps from read books/chapters)
+  const { streakDays, liveWeekBars } = useMemo(() => {
+    const byDate = { ...(readingActivity || {}) };
+    const backfill = {};
+
+    readingBooks.forEach((b) => {
+      if (b?.lastReadAt) {
+        const k = getLocalDateKey(b.lastReadAt);
+        const p = Number(b.pagesRead) || Number(b.currentPage) || 0;
+        if (k && p > 0) backfill[k] = (backfill[k] || 0) + p;
+      }
+    });
+    completedBooks.forEach((b) => {
+      const ts = b?.finishedAt || b?.lastReadAt;
+      if (ts) {
+        const k = getLocalDateKey(ts);
+        const p = Number(b.totalPages) || Number(b.pages) || 250;
+        if (k && p > 0) backfill[k] = (backfill[k] || 0) + p;
+      }
+    });
+    Object.values(chapterProgress || {}).forEach((ch) => {
+      if (ch?.updatedAt) {
+        const k = getLocalDateKey(ch.updatedAt);
+        const p = Number(ch.currentPage) || 0;
+        if (k && p > 0) backfill[k] = (backfill[k] || 0) + p;
+      }
+    });
+
+    for (const [k, pages] of Object.entries(backfill)) {
+      if (!byDate[k] || Number(byDate[k]) < pages) {
+        byDate[k] = pages;
+      }
+    }
+
+    // Calculate consecutive daily reading streak ending today (or yesterday if not read yet today)
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const todayKey = getLocalDateKey(todayStart.getTime());
+
+    let streak = 0;
+    const cursor = new Date(todayStart);
+    if (!(Number(byDate[todayKey]) > 0)) {
+      // Check if streak is still alive from yesterday
+      cursor.setDate(cursor.getDate() - 1);
+    }
+    while (true) {
+      const k = getLocalDateKey(cursor.getTime());
+      if (Number(byDate[k]) > 0) {
+        streak += 1;
+        cursor.setDate(cursor.getDate() - 1);
+      } else {
+        break;
+      }
+    }
+
+    // Build Mon..Sun bars for the current local calendar week
+    const dayOfWeek = todayStart.getDay(); // 0=Sun, 1=Mon, ..., 6=Sat
+    const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+    const monday = new Date(todayStart);
+    monday.setDate(todayStart.getDate() + diffToMonday);
+
+    const shortLetters = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+    const fullNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    const rawDays = shortLetters.map((letter, idx) => {
+      const d = new Date(monday);
+      d.setDate(monday.getDate() + idx);
+      const dateKey = getLocalDateKey(d.getTime());
+      const pages = Number(byDate[dateKey]) || 0;
+      return {
+        day: letter,
+        fullName: fullNames[idx],
+        dateKey,
+        pages,
+        isToday: dateKey === todayKey,
+      };
+    });
+
+    const maxPagesInWeek = Math.max(25, ...rawDays.map((d) => d.pages));
+    const bars = rawDays.map((d) => ({
+      ...d,
+      heightPct:
+        d.pages > 0 ? Math.max(22, Math.round((d.pages / maxPagesInWeek) * 100)) : 8,
+    }));
+
+    return { streakDays: streak, liveWeekBars: bars };
+  }, [readingActivity, readingBooks, completedBooks, chapterProgress]);
+
+  const totalPagesReadReal = useMemo(() => {
+    let sum = 0;
+    readingBooks.forEach((b) => {
+      sum += Number(b.pagesRead) || Number(b.currentPage) || 0;
+    });
+    completedBooks.forEach((b) => {
+      sum += Number(b.totalPages) || Number(b.pages) || 250;
+    });
+    Object.values(chapterProgress || {}).forEach((ch) => {
+      sum += Number(ch?.currentPage) || 0;
+    });
+    return sum;
+  }, [readingBooks, completedBooks, chapterProgress]);
+
+  // Featured currently reading book (strictly real when signed into Gmail)
+  const featuredReading = user
+    ? currentlyReadingList[0] || null
+    : currentlyReadingList[0] || DEFAULT_CURRENTLY_READING[0];
+  const featuredPct = featuredReading?.progress || 0;
+  const featuredTotalPages = featuredReading?.totalPages || featuredReading?.pages || 300;
   const featuredCurrentPage =
-    featuredReading.currentPage ||
+    featuredReading?.currentPage ||
     Math.round((featuredPct / 100) * featuredTotalPages);
 
   // Up next from Want to read (top 3)
@@ -853,30 +1016,17 @@ export default function Library() {
     const key = (book.olid || book.title).toLowerCase();
     setOpenMenuId(null);
 
-    if (targetShelf === 'remove') {
-      removeBook(book.olid, book.title);
-      setRemovedIds((prev) => [...prev, key]);
-      return;
+    if (moveBookToShelf) {
+      moveBookToShelf(book, targetShelf);
     }
 
-    if (targetShelf === 'reading') {
-      updateProgress(book, 15, 100);
-      setExtraReading((prev) => [
-        { ...book, progress: 15, addedLabel: 'Started today', addedOrder: -1 },
-        ...prev,
-      ]);
-    } else if (targetShelf === 'completed') {
-      updateProgress(book, 100, 100);
-      setExtraCompleted((prev) => [
-        { ...book, progress: 100, addedLabel: 'Finished today', addedOrder: -1 },
-        ...prev,
-      ]);
-    } else if (targetShelf === 'want') {
-      saveBook(book);
-      setExtraWant((prev) => [
-        { ...book, addedLabel: 'Added just now', addedOrder: -1 },
-        ...prev,
-      ]);
+    setExtraWant((prev) => prev.filter((b) => (b.olid || b.title).toLowerCase() !== key));
+    setExtraReading((prev) => prev.filter((b) => (b.olid || b.title).toLowerCase() !== key));
+    setExtraCompleted((prev) => prev.filter((b) => (b.olid || b.title).toLowerCase() !== key));
+
+    if (targetShelf === 'remove') {
+      if (!user) setRemovedIds((prev) => [...prev, key]);
+      return;
     }
   };
 
@@ -1020,7 +1170,7 @@ export default function Library() {
           </kbd>
         </div>
 
-        {/* Right Actions: Notifications Bell */}
+        {/* Right Actions: Notifications Bell + Google Account Menu */}
         <div className="flex items-center gap-2.5">
           {/* Notifications Bell with Unread Dot */}
           <button
@@ -1039,6 +1189,7 @@ export default function Library() {
               className="absolute top-2 right-2 w-2 h-2 rounded-full"
             />
           </button>
+          <GoogleUserMenu variant="header" />
         </div>
       </header>
 
@@ -1055,9 +1206,17 @@ export default function Library() {
             </h1>
             <p
               style={{ color: 'var(--lib-muted)' }}
-              className="lib-tabular text-[13.5px] mt-1"
+              className="lib-tabular text-[13.5px] mt-1 flex flex-wrap items-center gap-2"
             >
-              {totalBooksSaved} books saved · {finishedCount} finished this year
+              <span>
+                {totalBooksSaved} {totalBooksSaved === 1 ? 'book' : 'books'} saved · {finishedCount} finished in {currentYear}
+              </span>
+              {user && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 px-2.5 py-0.5 text-[11.5px] font-medium">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
+                  Synced to {user.email}
+                </span>
+              )}
             </p>
           </div>
 
@@ -1101,11 +1260,11 @@ export default function Library() {
               {totalBooksSaved}
             </p>
             <p style={{ color: 'var(--lib-faint)' }} className="text-[11.5px]">
-              across 3 shelves
+              in want to read
             </p>
           </div>
 
-          {/* Card 2: Finished in 2025 */}
+          {/* Card 2: Finished in currentYear */}
           <div
             style={{
               backgroundColor: 'var(--lib-card)',
@@ -1123,7 +1282,7 @@ export default function Library() {
               >
                 trending_up
               </span>
-              <span>Finished in 2025</span>
+              <span className="lib-tabular">Finished in {currentYear}</span>
             </div>
             <p
               style={{ fontFamily: "'Fraunces', Georgia, serif" }}
@@ -1135,7 +1294,7 @@ export default function Library() {
               style={{ color: 'var(--lib-faint)' }}
               className="lib-tabular text-[11.5px]"
             >
-              +2 vs last year
+              {yearComparisonLabel}
             </p>
           </div>
 
@@ -1163,17 +1322,19 @@ export default function Library() {
               style={{ fontFamily: "'Fraunces', Georgia, serif" }}
               className="lib-tabular text-[28px] font-semibold leading-none mt-1"
             >
-              3,120
+              {user ? totalPagesReadReal.toLocaleString() : (totalPagesReadReal || 3120).toLocaleString()}
             </p>
             <p
               style={{ color: 'var(--lib-faint)' }}
               className="lib-tabular text-[11.5px]"
             >
-              ~52 hours
+              {user
+                ? `~${Math.max(0, Math.round(totalPagesReadReal / 45))} hours`
+                : '~52 hours'}
             </p>
           </div>
 
-          {/* Card 4: This week · 12-day streak (7-bar mini bar chart Mon–Sun) */}
+          {/* Card 4: Real Weekly Activity & Consecutive Reading Streak (Mon–Sun) */}
           <div
             style={{
               backgroundColor: 'var(--lib-card)',
@@ -1191,25 +1352,31 @@ export default function Library() {
               >
                 equalizer
               </span>
-              <span className="lib-tabular">This week · 12-day streak</span>
+              <span className="lib-tabular">
+                This week · {streakDays}-{streakDays === 1 ? 'day' : 'day'} streak
+              </span>
             </div>
 
             <div className="flex items-end justify-between gap-2 pt-1 h-[48px]">
-              {WEEK_BARS.map((bar, idx) => (
+              {liveWeekBars.map((bar, idx) => (
                 <div
-                  key={`${bar.day}-${idx}`}
+                  key={`${bar.dateKey}-${idx}`}
+                  title={`${bar.fullName} (${bar.dateKey}): ${bar.pages} ${bar.pages === 1 ? 'page' : 'pages'} read`}
                   className="flex-1 flex flex-col items-center justify-end h-full gap-1"
                 >
                   <div className="w-full flex items-end justify-center flex-1">
                     <div
                       style={{
                         height: `${bar.heightPct}%`,
-                        backgroundColor: bar.isToday
-                          ? 'var(--lib-accent)'
-                          : 'var(--lib-accent)',
-                        opacity: bar.isToday ? 1 : 0.72,
+                        backgroundColor:
+                          bar.pages > 0
+                            ? 'var(--lib-accent)'
+                            : bar.isToday
+                            ? 'var(--lib-muted)'
+                            : 'var(--lib-border)',
+                        opacity: bar.pages > 0 ? (bar.isToday ? 1 : 0.72) : bar.isToday ? 0.45 : 0.75,
                       }}
-                      className="w-full rounded-[3px]"
+                      className="w-full rounded-[3px] transition-all duration-300"
                     />
                   </div>
                   <span
@@ -1217,7 +1384,7 @@ export default function Library() {
                       color: bar.isToday ? 'var(--lib-text)' : 'var(--lib-faint)',
                       fontFamily: "'JetBrains Mono', monospace",
                     }}
-                    className="text-[9.5px] font-medium leading-none"
+                    className={`text-[9.5px] leading-none ${bar.isToday ? 'font-bold' : 'font-medium'}`}
                   >
                     {bar.day}
                   </span>
@@ -1237,17 +1404,127 @@ export default function Library() {
             }}
             className="lg:col-span-7 rounded-[18px] border p-6 sm:p-7 flex flex-col justify-between gap-6"
           >
-            <div className="flex flex-col sm:flex-row items-center sm:items-center gap-6">
-              {/* Book Cover on the left (vertically centered) */}
-              <div
-                onClick={() => navigate(buildBookDetailUrl(featuredReading))}
-                className="w-[116px] sm:w-[126px] aspect-[2/3] rounded-lg overflow-hidden shadow-[0_12px_24px_-8px_rgba(31,26,22,0.32)] shrink-0 cursor-pointer"
-              >
-                <LibraryBookCover book={featuredReading} dynamicCovers={dynamicCovers} />
-              </div>
+            {featuredReading ? (
+              <div className="flex flex-col sm:flex-row items-center sm:items-center gap-6">
+                {/* Book Cover on the left (vertically centered) */}
+                <div
+                  onClick={() => navigate(buildBookDetailUrl(featuredReading))}
+                  className="w-[116px] sm:w-[126px] aspect-[2/3] rounded-lg overflow-hidden shadow-[0_12px_24px_-8px_rgba(31,26,22,0.32)] shrink-0 cursor-pointer"
+                >
+                  <LibraryBookCover book={featuredReading} dynamicCovers={dynamicCovers} />
+                </div>
 
-              {/* Right Column: Eyebrow, Title, Author, Circular Ring, Buttons */}
-              <div className="flex-1 min-w-0 flex flex-col items-start">
+                {/* Right Column: Eyebrow, Title, Author, Circular Ring, Buttons */}
+                <div className="flex-1 min-w-0 flex flex-col items-start">
+                  <div
+                    style={{
+                      color: 'var(--lib-accent)',
+                      fontFamily: "'JetBrains Mono', monospace",
+                    }}
+                    className="text-[10.5px] font-semibold uppercase tracking-[0.14em] flex items-center gap-1.5"
+                  >
+                    <span
+                      style={{ backgroundColor: 'var(--lib-accent)' }}
+                      className="w-1.5 h-1.5 rounded-full inline-block"
+                    />
+                    <span>CURRENTLY READING</span>
+                  </div>
+
+                  <h2
+                    onClick={() => navigate(buildBookDetailUrl(featuredReading))}
+                    style={{ fontFamily: "'Fraunces', Georgia, serif" }}
+                    className="text-[22px] sm:text-[25px] font-semibold leading-tight mt-1.5 cursor-pointer hover:underline"
+                  >
+                    {featuredReading.title}
+                  </h2>
+
+                  <p
+                    style={{
+                      color: 'var(--lib-muted)',
+                      fontFamily: "'Fraunces', Georgia, serif",
+                    }}
+                    className="italic text-[14px] mt-0.5"
+                  >
+                    {featuredReading.author}
+                  </p>
+
+                  {/* Circular Progress Ring + Page / Time Left */}
+                  <div className="flex items-center gap-3.5 mt-4">
+                    <div className="relative w-12 h-12 flex items-center justify-center shrink-0">
+                      <svg className="w-12 h-12 -rotate-90" viewBox="0 0 44 44">
+                        <circle
+                          cx="22"
+                          cy="22"
+                          r={ringRadius}
+                          fill="none"
+                          stroke="var(--lib-border)"
+                          strokeWidth="3.5"
+                        />
+                        <circle
+                          cx="22"
+                          cy="22"
+                          r={ringRadius}
+                          fill="none"
+                          stroke="var(--lib-accent)"
+                          strokeWidth="3.5"
+                          strokeLinecap="round"
+                          strokeDasharray={ringCircumference}
+                          strokeDashoffset={ringOffset}
+                        />
+                      </svg>
+                      <span
+                        style={{ fontFamily: "'JetBrains Mono', monospace" }}
+                        className="lib-tabular absolute text-[10.5px] font-semibold"
+                      >
+                        {featuredPct}%
+                      </span>
+                    </div>
+
+                    <div className="lib-tabular">
+                      <p className="text-[13px] font-semibold">
+                        p. {featuredCurrentPage} of {featuredTotalPages}
+                      </p>
+                      <p
+                        style={{ color: 'var(--lib-muted)' }}
+                        className="text-[12px] mt-0.5"
+                      >
+                        {featuredReading.chapterLabel ||
+                          `${Math.max(0, featuredTotalPages - featuredCurrentPage)} pages remaining`}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Buttons: Resume reading & Mark finished */}
+                  <div className="flex flex-wrap items-center gap-2.5 mt-5">
+                    <button
+                      type="button"
+                      onClick={() => navigate(buildBookDetailUrl(featuredReading))}
+                      style={{
+                        backgroundColor: 'var(--lib-accent)',
+                        color: '#ffffff',
+                      }}
+                      className="lib-focus px-4 py-2 rounded-lg text-[12.5px] font-semibold hover:opacity-95 cursor-pointer"
+                    >
+                      Resume reading
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleMarkFeaturedFinished}
+                      style={{
+                        backgroundColor: 'var(--lib-card)',
+                        borderColor: 'var(--lib-border)',
+                        color: 'var(--lib-text)',
+                      }}
+                      className="lib-focus px-4 py-2 rounded-lg border text-[12.5px] font-medium hover:opacity-85 cursor-pointer"
+                    >
+                      Mark finished
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-col items-start justify-center py-4 gap-3">
                 <div
                   style={{
                     color: 'var(--lib-accent)',
@@ -1261,108 +1538,37 @@ export default function Library() {
                   />
                   <span>CURRENTLY READING</span>
                 </div>
-
                 <h2
-                  onClick={() => navigate(buildBookDetailUrl(featuredReading))}
                   style={{ fontFamily: "'Fraunces', Georgia, serif" }}
-                  className="text-[22px] sm:text-[25px] font-semibold leading-tight mt-1.5 cursor-pointer hover:underline"
+                  className="text-[22px] sm:text-[25px] font-semibold leading-tight"
                 >
-                  {featuredReading.title}
+                  Start reading your first book
                 </h2>
-
-                <p
-                  style={{
-                    color: 'var(--lib-muted)',
-                    fontFamily: "'Fraunces', Georgia, serif",
-                  }}
-                  className="italic text-[14px] mt-0.5"
-                >
-                  {featuredReading.author}
+                <p style={{ color: 'var(--lib-muted)' }} className="text-[13.5px] max-w-md">
+                  Every book you save or read is automatically tied to{' '}
+                  <span className="font-semibold text-[var(--lib-text)]">{user?.email}</span>,
+                  including your exact page number.
                 </p>
-
-                {/* Circular Progress Ring + Page / Time Left */}
-                <div className="flex items-center gap-3.5 mt-4">
-                  <div className="relative w-12 h-12 flex items-center justify-center shrink-0">
-                    <svg className="w-12 h-12 -rotate-90" viewBox="0 0 44 44">
-                      <circle
-                        cx="22"
-                        cy="22"
-                        r={ringRadius}
-                        fill="none"
-                        stroke="var(--lib-border)"
-                        strokeWidth="3.5"
-                      />
-                      <circle
-                        cx="22"
-                        cy="22"
-                        r={ringRadius}
-                        fill="none"
-                        stroke="var(--lib-accent)"
-                        strokeWidth="3.5"
-                        strokeLinecap="round"
-                        strokeDasharray={ringCircumference}
-                        strokeDashoffset={ringOffset}
-                      />
-                    </svg>
-                    <span
-                      style={{ fontFamily: "'JetBrains Mono', monospace" }}
-                      className="lib-tabular absolute text-[10.5px] font-semibold"
-                    >
-                      {featuredPct}%
-                    </span>
-                  </div>
-
-                  <div className="lib-tabular">
-                    <p className="text-[13px] font-semibold">
-                      p. {featuredCurrentPage} of {featuredTotalPages}
-                    </p>
-                    <p
-                      style={{ color: 'var(--lib-muted)' }}
-                      className="text-[12px] mt-0.5"
-                    >
-                      {featuredReading.chapterLabel ||
-                        'Chapter 14 · about 1 h 40 m left'}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Buttons: Resume reading & Mark finished */}
-                <div className="flex flex-wrap items-center gap-2.5 mt-5">
-                  <button
-                    type="button"
-                    onClick={() => navigate(buildBookDetailUrl(featuredReading))}
-                    style={{
-                      backgroundColor: 'var(--lib-accent)',
-                      color: '#ffffff',
-                    }}
-                    className="lib-focus px-4 py-2 rounded-lg text-[12.5px] font-semibold hover:opacity-95 cursor-pointer"
-                  >
-                    Resume reading
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleMarkFeaturedFinished}
-                    style={{
-                      backgroundColor: 'var(--lib-card)',
-                      borderColor: 'var(--lib-border)',
-                      color: 'var(--lib-text)',
-                    }}
-                    className="lib-focus px-4 py-2 rounded-lg border text-[12.5px] font-medium hover:opacity-85 cursor-pointer"
-                  >
-                    Mark finished
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => navigate('/explore')}
+                  style={{ backgroundColor: 'var(--lib-accent)', color: '#ffffff' }}
+                  className="lib-focus mt-1 px-4 py-2 rounded-lg text-[12.5px] font-semibold hover:opacity-95 cursor-pointer"
+                >
+                  Explore catalog
+                </button>
               </div>
-            </div>
+            )}
 
-            {/* Pinned to Bottom: 2025 reading goal */}
+            {/* Pinned to Bottom: Dynamic currentYear reading goal */}
             <div
               style={{ borderColor: 'var(--lib-border)' }}
               className="pt-4 border-t flex flex-col gap-2"
             >
               <div className="flex items-center justify-between text-[12px]">
-                <span style={{ color: 'var(--lib-muted)' }}>2025 reading goal</span>
+                <span style={{ color: 'var(--lib-muted)' }} className="lib-tabular">
+                  {currentYear} reading goal
+                </span>
                 <span className="lib-tabular font-semibold">
                   {finishedCount} of {readingGoalTarget} books
                 </span>
@@ -1408,7 +1614,7 @@ export default function Library() {
               backgroundColor: 'var(--lib-card)',
               borderColor: 'var(--lib-border)',
             }}
-            className="lg:col-span-5 rounded-[18px] border p-6 flex flex-col justify-between gap-4"
+            className="lg:col-span-5 rounded-[18px] border p-6 flex flex-col justify-start gap-4"
           >
             <span
               style={{
@@ -1420,32 +1626,50 @@ export default function Library() {
               UP NEXT FROM WANT TO READ
             </span>
 
-            <div className="flex flex-col gap-3.5 flex-1 justify-center">
-              {upNextList.map((book) => (
-                <div
-                  key={book.olid || book.title}
-                  onClick={() => navigate(buildBookDetailUrl(book))}
-                  className="flex items-center gap-4 group cursor-pointer"
-                >
-                  <div className="w-[56px] h-[82px] rounded-md overflow-hidden shadow-xs shrink-0">
-                    <LibraryBookCover book={book} size="small" dynamicCovers={dynamicCovers} />
+            <div
+              className={`flex flex-col gap-3.5 flex-1 ${
+                upNextList.length > 0 ? 'justify-start pt-0.5' : 'justify-center'
+              }`}
+            >
+              {upNextList.length > 0 ? (
+                upNextList.map((book) => (
+                  <div
+                    key={book.olid || book.title}
+                    onClick={() => navigate(buildBookDetailUrl(book))}
+                    className="flex items-center gap-4 group cursor-pointer"
+                  >
+                    <div className="w-[56px] h-[82px] rounded-md overflow-hidden shadow-xs shrink-0">
+                      <LibraryBookCover book={book} size="small" dynamicCovers={dynamicCovers} />
+                    </div>
+                    <div className="min-w-0">
+                      <h3
+                        style={{ fontFamily: "'Fraunces', Georgia, serif" }}
+                        className="text-[14.5px] font-semibold leading-snug truncate group-hover:text-[var(--lib-accent)] transition-colors"
+                      >
+                        {book.title}
+                      </h3>
+                      <p
+                        style={{ color: 'var(--lib-muted)' }}
+                        className="lib-tabular text-[12px] mt-0.5 truncate"
+                      >
+                        {book.author} · {book.pages || 254} pages
+                      </p>
+                    </div>
                   </div>
-                  <div className="min-w-0">
-                    <h3
-                      style={{ fontFamily: "'Fraunces', Georgia, serif" }}
-                      className="text-[14.5px] font-semibold leading-snug truncate group-hover:text-[var(--lib-accent)] transition-colors"
-                    >
-                      {book.title}
-                    </h3>
-                    <p
-                      style={{ color: 'var(--lib-muted)' }}
-                      className="lib-tabular text-[12px] mt-0.5 truncate"
-                    >
-                      {book.author} · {book.pages || 254} pages
-                    </p>
-                  </div>
+                ))
+              ) : (
+                <div className="py-6 text-center flex flex-col items-center gap-2">
+                  <span
+                    style={{ color: 'var(--lib-faint)' }}
+                    className="material-symbols-outlined text-[28px]"
+                  >
+                    bookmark_add
+                  </span>
+                  <p style={{ color: 'var(--lib-muted)' }} className="text-[13px] max-w-xs">
+                    Bookmark any book or manga to build your Want to Read list.
+                  </p>
                 </div>
-              ))}
+              )}
             </div>
           </div>
         </div>
@@ -1608,7 +1832,15 @@ export default function Library() {
             }}
             className="rounded-2xl border p-12 text-center"
           >
-            No books matched &ldquo;{searchQuery}&rdquo; on this shelf.
+            {searchQuery.trim()
+              ? `No books matched “${searchQuery}” on this shelf.`
+              : `No books in ${
+                  activeShelf === 'reading'
+                    ? 'Currently reading'
+                    : activeShelf === 'completed'
+                    ? 'Completed'
+                    : 'Want to read'
+                } yet.`}
           </div>
         ) : viewMode === 'grid' ? (
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-5">

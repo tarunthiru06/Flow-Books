@@ -2,6 +2,7 @@ import { warmCoverPalette } from '../utils/coverPalette';
 
 const API_BASE_URL = 'http://localhost:5000/api/books';
 const PROGRESS_API_URL = 'http://localhost:5000/api/progress';
+const PDF_WARM_URL = 'http://localhost:5000/api/proxy-pdf/warm';
 
 export const getTrendingBooks = async () => {
   try {
@@ -56,13 +57,6 @@ export const searchBooks = async (query) => {
         }
       }
     });
-    // Also pre-warm top 2 non-manga book results in the background so opening a searched book is near-instant
-    (list || [])
-      .filter((b) => b && !b.isManga && b.title)
-      .slice(0, 2)
-      .forEach((b) => {
-        checkArchiveAvailability(b.title, b.author || '', b.olid || 'unknown', 'pdf').catch(() => {});
-      });
     return list;
   } catch (error) {
     console.error('Error searching books:', error);
@@ -171,34 +165,20 @@ export const checkArchiveAvailability = async (title, author, olid, type = 'pdf'
 };
 
 /**
- * Lightweight debounced hover pre-resolver strictly for regular books (ignores manga).
+ * Pre-warm a verified Archive PDF into backend localhost RAM while the user is on BookDetail,
+ * so clicking "Read Book" opens in <0.5s with zero sequential Range RTT penalties.
  */
-export const prefetchBookOnHover = (book, categorySlug = '') => {
-  if (!book || book.isManga || !book.title) return;
-  const slug = String(categorySlug || '').toLowerCase();
-  if (slug === 'manga-graphic-novels' || slug === 'manga') return;
-
-  const key = `pdf:${book.olid || ''}:${book.title.toLowerCase()}`;
-  if (availabilityCache.has(key) || inFlightAvailability.has(key) || hoverPrefetchTimers.has(key)) {
-    return;
-  }
-
-  const timer = setTimeout(() => {
-    hoverPrefetchTimers.delete(key);
-    checkArchiveAvailability(book.title, book.author || '', book.olid || 'unknown', 'pdf').catch(() => {});
-  }, 160);
-  hoverPrefetchTimers.set(key, timer);
+export const warmBookPdf = (pdfUrl) => {
+  if (!pdfUrl || !pdfUrl.startsWith('https://archive.org/download/')) return;
+  fetch(PDF_WARM_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url: pdfUrl }),
+  }).catch(() => {});
 };
 
-export const cancelBookHoverPrefetch = (book) => {
-  if (!book || !book.title) return;
-  const key = `pdf:${book.olid || ''}:${book.title.toLowerCase()}`;
-  const timer = hoverPrefetchTimers.get(key);
-  if (timer) {
-    clearTimeout(timer);
-    hoverPrefetchTimers.delete(key);
-  }
-};
+export const prefetchBookOnHover = () => {};
+export const cancelBookHoverPrefetch = () => {};
 
 export const getGutenbergText = async (textUrl) => {
   try {

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Logo from './Logo';
+import GoogleUserMenu from './GoogleUserMenu';
 import { scrollPageToTopInstant } from './ScrollToTop';
 
 export default function Header({ title = "Folio Books", subtitle = "" }) {
@@ -30,11 +31,17 @@ export default function Header({ title = "Folio Books", subtitle = "" }) {
         </div>
       </form>
       
-      <div className="flex items-center gap-2 ml-4">
-        <button aria-label="Saved Items & Notifications" className="relative w-10 h-10 flex items-center justify-center rounded-full text-on-surface-variant hover:bg-surface-container hover:text-primary transition-colors focus:outline-none">
+      <div className="flex items-center gap-2.5 ml-4 shrink-0">
+        <button
+          type="button"
+          onClick={() => navigate('/library')}
+          aria-label="My Library"
+          className="relative w-10 h-10 flex items-center justify-center rounded-full text-on-surface-variant hover:bg-surface-container hover:text-primary transition-colors focus:outline-none cursor-pointer"
+        >
           <span className="material-symbols-outlined text-[22px]">notifications</span>
           <span className="absolute top-2 right-2.5 w-2 h-2 rounded-full bg-primary ring-2 ring-surface"></span>
         </button>
+        <GoogleUserMenu variant="header" />
       </div>
     </header>
   );

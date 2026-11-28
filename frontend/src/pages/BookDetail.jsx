@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { checkArchiveAvailability, getCachedAvailability } from '../services/api';
+import { checkArchiveAvailability, getCachedAvailability, warmBookPdf } from '../services/api';
 import { useLibrary } from '../context/LibraryContext';
 import BookCover, { resolveImageUrl } from '../components/BookCover';
 import { useCoverPalette } from '../utils/coverPalette';
@@ -52,6 +52,7 @@ export default function BookDetail() {
 
   const {
     readingBooks,
+    getBookSavedPage,
     toggleSaveBook,
     isSaved,
     chapterProgress,
@@ -111,6 +112,7 @@ export default function BookDetail() {
     if (cached) {
       setAvailability(cached);
       setIsLoading(false);
+      if (cached.pdfUrl) warmBookPdf(cached.pdfUrl);
       scrollPageToTopInstant();
       return;
     }
@@ -121,6 +123,7 @@ export default function BookDetail() {
       if (!cancelled) {
         setAvailability(result);
         setIsLoading(false);
+        if (result?.pdfUrl) warmBookPdf(result.pdfUrl);
         scrollPageToTopInstant();
       }
     };
@@ -399,13 +402,7 @@ export default function BookDetail() {
   // Non-Manga Book Detail Layout (preserved cleanly)
   // -------------------------------------------------------------------------
   if (!isManga) {
-    const savedBookProgress = (readingBooks || []).find(
-      (b) =>
-        (b.olid && bookId && b.olid === bookId) ||
-        (b.title && b.title.toLowerCase() === title.toLowerCase())
-    );
-    const savedResumePage =
-      Number(savedBookProgress?.currentPage) > 1 ? Number(savedBookProgress.currentPage) : null;
+    const savedResumePage = getBookSavedPage ? getBookSavedPage(bookId, title) : null;
 
     const openNonMangaReader = (startPage = null) => {
       const readerType = availability.format || type;

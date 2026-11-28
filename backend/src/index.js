@@ -24,6 +24,10 @@ app.use('/api/books', bookRoutes);
 const progressRoutes = require('./routes/progressRoutes');
 app.use('/api/progress', progressRoutes);
 
+// Real Google OAuth Sign-In & Per-Gmail Library Sync routes
+const authRoutes = require('./routes/authRoutes');
+app.use('/api/auth', authRoutes);
+
 // Folio Concierge AI routes (linked to backend/src/prompts/folio-concierge.md)
 const aiConciergeService = require('./services/aiConciergeService');
 app.get('/api/ai/config', (req, res) => {
@@ -46,17 +50,99 @@ app.post('/api/ai/chat', async (req, res) => {
   }
 });
 
-// PDF proxy route — bypasses CORS restrictions on archive.org and supports HTTP Range streaming (206 Partial Content)
+// PDF proxy route — serves from pre-warmed localhost RAM cache (~1ms), tees in-flight downloads, or streams with HTTP Range
 const { Readable } = require('stream');
-const pdfRedirectCache = new Map(); // archive.org/download/... -> direct ia*.archive.org CDN URL (skips ~2s 302 redirect on Range chunks)
+const pdfStreamCache = require('./services/pdfStreamCache');
+const pdfRedirectCache = new Map();
 const REDIRECT_TTL_MS = 30 * 60 * 1000;
+
+// Pre-warm endpoint called as soon as BookDetail resolves a PDF URL (before user clicks Read Book)
+app.post('/api/proxy-pdf/warm', (req, res) => {
+  const pdfUrl = req.body?.url || req.query?.url;
+  if (!pdfStreamCache.isValidArchivePdfUrl(pdfUrl)) {
+    return res.status(400).json({ ok: false });
+  }
+  const alreadyReady = Boolean(pdfStreamCache.getCompletedPdf(pdfUrl));
+  pdfStreamCache.warmPdf(pdfUrl);
+  res.json({ ok: true, cached: alreadyReady });
+});
 
 const handleProxyPdf = async (req, res) => {
   const pdfUrl = req.query.url;
-  if (!pdfUrl || !pdfUrl.startsWith('https://archive.org/download/') || /encrypted/i.test(pdfUrl)) {
+  if (!pdfStreamCache.isValidArchivePdfUrl(pdfUrl)) {
     return res.status(400).json({ error: 'Invalid or missing URL' });
   }
 
+  // 1. Instant ~1ms serve if the PDF is already in our localhost RAM cache (supports both 200 & 206 Range!)
+  const cachedBuffer = pdfStreamCache.getCompletedPdf(pdfUrl);
+  if (cachedBuffer) {
+    return pdfStreamCache.serveFromBuffer(req, res, cachedBuffer);
+  }
+
+  // 2. If this is a full GET (no Range) and eligible for caching, join/start the shared pre-warm download!
+  //    Any megabytes already downloaded while user was on BookDetail flush immediately in <2ms!
+  if (req.method === 'GET' && !req.headers.range && !pdfStreamCache.isTooLarge(pdfUrl)) {
+    const shared = pdfStreamCache.startOrJoinDownload(pdfUrl);
+    if (shared) {
+      const attachToShared = (st) => {
+        if (res.headersSent || res.writableEnded) return;
+        const completedAfterWait = pdfStreamCache.getCompletedPdf(pdfUrl);
+        if (completedAfterWait) {
+          return pdfStreamCache.serveFromBuffer(req, res, completedAfterWait);
+        }
+        if (st.status === 'too_large' || st.status === 'error') {
+          return streamDirectFromArchive(req, res, pdfUrl);
+        }
+
+        res.status(200);
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader('Content-Disposition', 'inline');
+        res.setHeader('Accept-Ranges', 'bytes');
+        res.setHeader('Access-Control-Expose-Headers', 'Accept-Ranges, Content-Range, Content-Length');
+        if (st.contentLength) {
+          res.setHeader('Content-Length', String(st.contentLength));
+        }
+
+        // Flush all chunks already buffered in RAM immediately
+        for (const chunk of st.chunks) {
+          res.write(chunk);
+        }
+
+        const listener = {
+          onChunk: (buf) => {
+            if (!res.writableEnded) res.write(buf);
+          },
+          onEnd: () => {
+            if (!res.writableEnded) res.end();
+          },
+          onError: () => {
+            if (!res.headersSent) {
+              res.status(502).json({ error: 'PDF stream interrupted' });
+            } else if (!res.writableEnded) {
+              res.destroy();
+            }
+          },
+        };
+
+        st.listeners.add(listener);
+        res.on('close', () => {
+          st.listeners.delete(listener);
+        });
+      };
+
+      if (shared.status === 'connecting') {
+        shared.headersReadyCallbacks.add(attachToShared);
+        res.on('close', () => shared.headersReadyCallbacks.delete(attachToShared));
+        return;
+      }
+      return attachToShared(shared);
+    }
+  }
+
+  return streamDirectFromArchive(req, res, pdfUrl);
+};
+
+async function streamDirectFromArchive(req, res, pdfUrl) {
   const upstreamController = new AbortController();
   res.on('close', () => {
     if (!res.writableEnded) {
@@ -83,7 +169,6 @@ const handleProxyPdf = async (req, res) => {
       signal: upstreamController.signal,
     });
 
-    // If a cached CDN node rotated or expired early, retry once via canonical archive.org URL
     if (initialTarget !== pdfUrl && !response.ok && response.status !== 206) {
       pdfRedirectCache.delete(pdfUrl);
       response = await fetch(pdfUrl, {
@@ -122,7 +207,6 @@ const handleProxyPdf = async (req, res) => {
       return res.end();
     }
 
-    // Stream the response body to the client (supports Range slices & early client abort)
     const nodeStream = Readable.fromWeb(response.body);
     nodeStream.on('error', (e) => {
       if (upstreamController.signal.aborted || e.name === 'AbortError' || /premature close|aborted/i.test(e.message)) {
@@ -139,7 +223,7 @@ const handleProxyPdf = async (req, res) => {
     console.error('PDF proxy error:', err.message);
     if (!res.headersSent) res.status(500).json({ error: 'Failed to fetch PDF' });
   }
-};
+}
 app.get('/api/proxy-pdf', handleProxyPdf);
 app.head('/api/proxy-pdf', handleProxyPdf);
 

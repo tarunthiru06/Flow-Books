@@ -78,13 +78,14 @@ export default function Reader() {
   const [currentPage, setCurrentPage] = useState(0);
   const [theme, setTheme] = useState('dark');
   const [isLoading, setIsLoading] = useState(true);
+  const [loadPercent, setLoadPercent] = useState(null);
   const [isPageJumping, setIsPageJumping] = useState(false);
   const [error, setError] = useState(null);
   const [pdfDoc, setPdfDoc] = useState(null);
   const [pageInput, setPageInput] = useState(''); // for the jump-to-page field
   const [isEditingPage, setIsEditingPage] = useState(false);
   
-  const { readingBooks, updateProgress, updateChapterProgress } = useLibrary();
+  const { readingBooks, getBookSavedPage, updateProgress, updateChapterProgress } = useLibrary();
 
   const canvasRef = useRef(null);
   const activePdfTaskRef = useRef(null);
@@ -97,13 +98,9 @@ export default function Reader() {
     if (!Number.isNaN(explicitPage) && explicitPage >= 1) {
       return Math.min(explicitPage - 1, totalPages - 1);
     }
-    const saved = (readingBooks || []).find(
-      (b) =>
-        (b.olid && bookId && b.olid === bookId) ||
-        (b.title && b.title.toLowerCase() === title.toLowerCase())
-    );
-    if (saved && Number(saved.currentPage) > 1) {
-      return Math.min(Number(saved.currentPage) - 1, totalPages - 1);
+    const savedPage = getBookSavedPage ? getBookSavedPage(bookId, title) : null;
+    if (savedPage && savedPage > 1) {
+      return Math.min(savedPage - 1, totalPages - 1);
     }
     return 0;
   };
@@ -216,33 +213,66 @@ export default function Reader() {
             expectedScanPages = result.pageCount || null;
           }
           
-          // 2. Stream PDF via HTTP Range slices through our backend proxy (instant Page 1 + background auto-fetch)
+          // 2. Load PDF from our pre-warmed localhost RAM cache / single tee stream
+          //    (Avoids 8+ sequential 2.5s Range round-trips to archive.org on non-linearized scans!)
           const proxyUrl = `http://localhost:5000/api/proxy-pdf?url=${encodeURIComponent(archivePdfUrl)}`;
           
           if (window.pdfjsLib) {
             window.pdfjsLib.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js`;
             
             try {
-              let pdf;
-              try {
-                const streamingTask = window.pdfjsLib.getDocument({
-                  url: proxyUrl,
-                  rangeChunkSize: 131072, // 128 KB HTTP Range slices for ~0.5-1s open & instant page jumps
-                  disableAutoFetch: false, // continue streaming remaining pages in background for 0ms turns
-                  disableStream: false,
-                });
-                activePdfTaskRef.current = streamingTask;
-                pdf = await streamingTask.promise;
-              } catch (streamErr) {
-                if (cancelled) return;
-                console.warn('[Reader] Range stream fallback to buffer:', streamErr);
-                const pdfResponse = await fetch(proxyUrl);
-                if (!pdfResponse.ok) throw new Error(`Proxy returned HTTP ${pdfResponse.status}`);
-                const pdfBytes = await pdfResponse.arrayBuffer();
-                const fallbackTask = window.pdfjsLib.getDocument({ data: pdfBytes });
-                activePdfTaskRef.current = fallbackTask;
-                pdf = await fallbackTask.promise;
+              setLoadPercent(0);
+              const fetchController = new AbortController();
+              activePdfTaskRef.current = { destroy: () => fetchController.abort() };
+
+              const pdfResponse = await fetch(proxyUrl, { signal: fetchController.signal });
+              if (!pdfResponse.ok) throw new Error(`Proxy returned HTTP ${pdfResponse.status}`);
+
+              const totalBytes = Number(pdfResponse.headers.get('content-length')) || 0;
+              let pdfData;
+
+              if (pdfResponse.body && totalBytes > 0) {
+                const reader = pdfResponse.body.getReader();
+                const buffer = new Uint8Array(totalBytes);
+                let offset = 0;
+                const extraChunks = [];
+
+                while (true) {
+                  const { done, value } = await reader.read();
+                  if (done) break;
+                  if (cancelled) return;
+                  if (value && value.byteLength > 0) {
+                    if (offset + value.byteLength <= buffer.byteLength) {
+                      buffer.set(value, offset);
+                    } else {
+                      extraChunks.push(value);
+                    }
+                    offset += value.byteLength;
+                    setLoadPercent(Math.min(99, Math.round((offset / totalBytes) * 100)));
+                  }
+                }
+
+                if (extraChunks.length === 0) {
+                  pdfData = offset === buffer.byteLength ? buffer : buffer.subarray(0, offset);
+                } else {
+                  const combined = new Uint8Array(offset);
+                  const initialLen = Math.min(offset, buffer.byteLength);
+                  combined.set(buffer.subarray(0, initialLen), 0);
+                  let pos = initialLen;
+                  for (const c of extraChunks) {
+                    combined.set(c, pos);
+                    pos += c.byteLength;
+                  }
+                  pdfData = combined;
+                }
+              } else {
+                pdfData = new Uint8Array(await pdfResponse.arrayBuffer());
               }
+
+              setLoadPercent(100);
+              const docTask = window.pdfjsLib.getDocument({ data: pdfData });
+              activePdfTaskRef.current = docTask;
+              const pdf = await docTask.promise;
 
               if (cancelled) {
                 pdf.destroy();
@@ -259,6 +289,7 @@ export default function Reader() {
               setPages(Array(pdf.numPages).fill('pdf-page'));
               setCurrentPage(resolveStartingBookPage(pdf.numPages));
             } catch (pdfErr) {
+               if (cancelled || pdfErr?.name === 'AbortError') return;
                console.error("PDF fetch failed:", pdfErr);
                throw new Error(`Could not load PDF for "${cleanTitle}". Try using the Upload PDF button to load a local file instead.`);
             }
@@ -519,7 +550,19 @@ export default function Reader() {
           {isLoading ? (
             <div className="flex flex-col items-center gap-4">
               <span className="material-symbols-outlined animate-spin text-[40px] text-primary">progress_activity</span>
-              <p className="font-body-lg">Loading {type}...</p>
+              <p className="font-body-lg">
+                {type === 'pdf' && loadPercent !== null && loadPercent > 0
+                  ? `Opening book... ${loadPercent}%`
+                  : `Loading ${type}...`}
+              </p>
+              {type === 'pdf' && loadPercent !== null && loadPercent > 0 && (
+                <div className="w-48 h-1.5 rounded-full bg-current/15 overflow-hidden">
+                  <div
+                    className="h-full bg-primary transition-all duration-150"
+                    style={{ width: `${loadPercent}%` }}
+                  />
+                </div>
+              )}
             </div>
           ) : error ? (
             <div className="flex flex-col items-center gap-4 text-center max-w-md">

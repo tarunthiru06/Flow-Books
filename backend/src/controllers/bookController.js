@@ -3,6 +3,7 @@ const gutenbergService = require('../services/gutenbergService');
 const progressService = require('../services/progressService');
 const archiveBookFinder = require('../services/archiveBookFinder');
 const mangaDetector = require('../services/mangaDetector');
+const pdfStreamCache = require('../services/pdfStreamCache');
 
 const getTrendingBooks = async (req, res) => {
   try {
@@ -210,6 +211,11 @@ const resolveArchiveBook = async (req, res) => {
           },
         });
       }
+    }
+
+    // Pre-warm the verified PDF into localhost RAM immediately while user views BookDetail
+    if (result.status === 'available' && result.pdf?.url) {
+      pdfStreamCache.warmPdf(result.pdf.url);
     }
 
     res.json(result);

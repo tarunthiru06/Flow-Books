@@ -11,4 +11,6 @@ frontend/.env.*
 !frontend/.env.example
 backend/data/verified-books.cache
 backend/data/verified-books-cache.json
+backend/data/users.store
+backend/data/auth-secret.key
 .DS_Store

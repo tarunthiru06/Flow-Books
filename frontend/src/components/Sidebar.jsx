@@ -1,12 +1,16 @@
 import { NavLink, useNavigate } from 'react-router-dom';
 import Logo from './Logo';
 import BookCover from './BookCover';
+import GoogleUserMenu from './GoogleUserMenu';
+import { useAuth } from '../context/AuthContext';
 import { useLibrary } from '../context/LibraryContext';
 import { buildBookDetailUrl } from '../utils/mangaDetection';
 
 export default function Sidebar() {
   const navigate = useNavigate();
-  const { readingBooks } = useLibrary();
+  const { user } = useAuth();
+  const { savedBooks, readingBooks, completedBooks } = useLibrary();
+  const totalUserBooks = (savedBooks?.length || 0) + (readingBooks?.length || 0) + (completedBooks?.length || 0);
 
   // Only show up to 3 books where the user has read more than 5 pages
   const lastReadBooks = (readingBooks || [])
@@ -58,7 +62,7 @@ export default function Sidebar() {
                   <span className="text-[14px]">Library</span>
                 </div>
                 <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${isActive ? 'bg-primary/20 text-primary' : 'bg-surface-container-high text-on-surface-variant group-hover:bg-surface-container-highest group-hover:text-on-surface'}`}>
-                  12
+                  {user ? savedBooks?.length || 0 : savedBooks?.length || 0}
                 </span>
               </>
             )}
@@ -127,22 +131,9 @@ export default function Sidebar() {
         </div>
       </div>
 
-      {/* User Profile Area */}
+      {/* Real Google Sign-In / Gmail Profile Area */}
       <div className="p-4 border-t border-outline-variant/30 shrink-0">
-        <div className="flex items-center gap-3 bg-surface-container rounded-xl p-2 cursor-pointer hover:bg-surface-container-high transition-colors">
-          <img 
-            alt="Profile" 
-            className="w-10 h-10 rounded-full object-cover ring-1 ring-outline-variant/40" 
-            src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=100&q=80"
-          />
-          <div className="flex flex-col flex-1 min-w-0">
-            <span className="font-label-md text-[13px] text-on-surface truncate">Jane Doe</span>
-            <span className="font-body-sm text-[11px] text-on-surface-variant truncate">jane@example.com</span>
-          </div>
-          <button className="text-on-surface-variant hover:text-primary transition-colors flex items-center justify-center w-8 h-8 rounded-full">
-            <span className="material-symbols-outlined text-[18px]">settings</span>
-          </button>
-        </div>
+        <GoogleUserMenu variant="sidebar" />
       </div>
     </aside>
   );

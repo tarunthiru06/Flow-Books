@@ -1,5 +1,6 @@
 import React from 'react';
 import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom';
+import { AuthProvider } from './context/AuthContext';
 import { LibraryProvider } from './context/LibraryContext';
 import Layout from './components/Layout';
 import ScrollToTop from './components/ScrollToTop';
@@ -57,12 +58,14 @@ function AppContent() {
 
 function App() {
   return (
-    <LibraryProvider>
-      <BrowserRouter>
-        <ScrollToTop />
-        <AppContent />
-      </BrowserRouter>
-    </LibraryProvider>
+    <AuthProvider>
+      <LibraryProvider>
+        <BrowserRouter>
+          <ScrollToTop />
+          <AppContent />
+        </BrowserRouter>
+      </LibraryProvider>
+    </AuthProvider>
   );
 }
 
