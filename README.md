@@ -192,7 +192,7 @@ Folio-Books/
 
 | Reader (2-Page & Sepia) | Explore & Trending |
 | :---: | :---: |
-| ![Reader Screenshot](docs/reader.png) | ![Explore Screenshot](docs/explore.png) |
+| ![Reader Screenshot](docs/reader-spread.png) | ![Explore Screenshot](docs/explore.png) |
 
 | Personalized Recommendations | AI Scholar (Folio Concierge) |
 | :---: | :---: |
