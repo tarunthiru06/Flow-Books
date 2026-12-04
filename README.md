@@ -190,11 +190,13 @@ Folio-Books/
 
 ## 🖼️ Screenshots
 
-<!-- TODO: Add screenshots to docs/reader.png, docs/explore.png, and docs/ai.png -->
+| Reader (2-Page & Sepia) | Explore & Trending |
+| :---: | :---: |
+| ![Reader Screenshot](docs/reader.png) | ![Explore Screenshot](docs/explore.png) |
 
-| Reader (2-Page & Sepia) | Explore & Recommendations | AI Scholar (Folio Concierge) |
-| :---: | :---: | :---: |
-| ![Reader Screenshot](docs/reader.png) | ![Explore Screenshot](docs/explore.png) | ![AI Scholar Screenshot](docs/ai.png) |
+| Personalized Recommendations | AI Scholar (Folio Concierge) |
+| :---: | :---: |
+| ![Explore Recommendations Screenshot](docs/explore-recommendations.png) | ![AI Scholar Screenshot](docs/ai.png) |
 
 ---
 
