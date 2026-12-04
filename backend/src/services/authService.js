@@ -1,19 +1,27 @@
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 
 const DEFAULT_GOOGLE_CLIENT_ID =
   '163291413318-t7i0mckftp24ptt9suqlkvm8os58orid.apps.googleusercontent.com';
 
-const DATA_DIR = path.join(__dirname, '../../data');
+const IS_SERVERLESS = Boolean(
+  process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.VERCEL
+);
+const DATA_DIR = IS_SERVERLESS
+  ? path.join(os.tmpdir(), 'folio-data')
+  : path.join(__dirname, '../../data');
 // Use .store / .key extensions so nodemon (which watches .js/.json) never restarts on user sync writes
 const USERS_STORE_FILE = path.join(DATA_DIR, 'users.store');
 const SECRET_KEY_FILE = path.join(DATA_DIR, 'auth-secret.key');
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
-if (!fs.existsSync(DATA_DIR)) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-}
+try {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+} catch {}
 
 function getGoogleClientId() {
   return (process.env.GOOGLE_CLIENT_ID || DEFAULT_GOOGLE_CLIENT_ID).trim();
@@ -22,6 +30,12 @@ function getGoogleClientId() {
 function getSigningSecret() {
   if (process.env.AUTH_SECRET && process.env.AUTH_SECRET.trim()) {
     return process.env.AUTH_SECRET.trim();
+  }
+  if (IS_SERVERLESS) {
+    return crypto
+      .createHash('sha256')
+      .update(`folio-books-serverless-hmac:${getGoogleClientId()}`)
+      .digest('hex');
   }
   try {
     if (fs.existsSync(SECRET_KEY_FILE)) {
@@ -103,6 +117,8 @@ function signSessionToken(payload) {
     JSON.stringify({
       sub: payload.sub,
       email: payload.email,
+      name: payload.name || '',
+      picture: payload.picture || null,
       exp: Date.now() + SESSION_TTL_MS,
     })
   ).toString('base64url');
@@ -217,6 +233,83 @@ async function loginWithGoogle({ accessToken, credential }) {
   const sessionToken = signSessionToken({
     sub: googleProfile.sub,
     email: googleProfile.email,
+    name: googleProfile.name,
+    picture: googleProfile.picture,
+  });
+
+  return {
+    token: sessionToken,
+    user: record.user,
+    library: record.library,
+  };
+}
+
+function hashPassword(password, salt) {
+  return crypto.scryptSync(String(password), salt, 64).toString('hex');
+}
+
+function findRecordByEmail(normalizedEmail) {
+  for (const [key, rec] of Object.entries(usersCache)) {
+    if (rec?.user?.email && rec.user.email.toLowerCase() === normalizedEmail) {
+      return { key, record: rec };
+    }
+  }
+  return null;
+}
+
+async function loginWithEmail({ email, password, name }) {
+  const normalizedEmail = String(email || '').trim().toLowerCase();
+  if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+    throw new Error('Please enter a valid email address.');
+  }
+  const rawPass = String(password || '');
+  if (rawPass.length < 4) {
+    throw new Error('Password must be at least 4 characters.');
+  }
+
+  const now = Date.now();
+  const found = findRecordByEmail(normalizedEmail);
+  const subKey = found ? found.key : `email:${normalizedEmail}`;
+  const existing = found ? found.record : null;
+
+  if (existing?.passwordHash && existing?.passwordSalt) {
+    const candidateHash = hashPassword(rawPass, existing.passwordSalt);
+    const a = Buffer.from(candidateHash, 'hex');
+    const b = Buffer.from(existing.passwordHash, 'hex');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      throw new Error('Incorrect password for this email account.');
+    }
+  }
+
+  const salt = existing?.passwordSalt || crypto.randomBytes(16).toString('hex');
+  const passwordHash = existing?.passwordHash || hashPassword(rawPass, salt);
+  const cleanName =
+    String(name || '').trim() ||
+    existing?.user?.name ||
+    normalizedEmail.split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+
+  const record = {
+    user: {
+      id: subKey,
+      email: normalizedEmail,
+      name: cleanName,
+      picture: existing?.user?.picture || null,
+      createdAt: existing?.user?.createdAt || now,
+      lastLoginAt: now,
+    },
+    passwordSalt: salt,
+    passwordHash,
+    library: existing?.library ? sanitizeLibrary(existing.library) : emptyLibrary(),
+  };
+
+  usersCache[subKey] = record;
+  saveUsersStore(usersCache);
+
+  const sessionToken = signSessionToken({
+    sub: subKey,
+    email: normalizedEmail,
+    name: record.user.name,
+    picture: record.user.picture,
   });
 
   return {
@@ -229,8 +322,21 @@ async function loginWithGoogle({ accessToken, credential }) {
 function getSessionUser(token) {
   const verified = verifySessionToken(token);
   if (!verified) return null;
-  const record = usersCache[verified.sub];
-  if (!record) return null;
+  let record = usersCache[verified.sub];
+  if (!record) {
+    // Reconstruct user seamlessly if a serverless container cold-started
+    record = {
+      user: {
+        id: verified.sub,
+        email: verified.email,
+        name: verified.name || verified.email?.split('@')[0] || 'Reader',
+        picture: verified.picture || null,
+        lastLoginAt: Date.now(),
+      },
+      library: emptyLibrary(),
+    };
+    usersCache[verified.sub] = record;
+  }
   return {
     user: record.user,
     library: record.library || emptyLibrary(),
@@ -240,8 +346,18 @@ function getSessionUser(token) {
 function updateUserLibrary(token, rawLibrary) {
   const verified = verifySessionToken(token);
   if (!verified) return null;
-  const record = usersCache[verified.sub];
-  if (!record) return null;
+  let record = usersCache[verified.sub];
+  if (!record) {
+    record = {
+      user: {
+        id: verified.sub,
+        email: verified.email,
+        name: verified.name || verified.email?.split('@')[0] || 'Reader',
+        picture: verified.picture || null,
+      },
+      library: emptyLibrary(),
+    };
+  }
 
   record.library = sanitizeLibrary(rawLibrary);
   record.user.lastActiveAt = Date.now();
@@ -254,6 +370,7 @@ function updateUserLibrary(token, rawLibrary) {
 module.exports = {
   getGoogleClientId,
   loginWithGoogle,
+  loginWithEmail,
   getSessionUser,
   updateUserLibrary,
 };

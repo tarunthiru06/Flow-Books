@@ -29,6 +29,18 @@ router.post('/google', async (req, res) => {
   }
 });
 
+// Sign in or register with Email/Gmail + password (works in mobile browsers, PWAs, and Android/iOS WebViews)
+router.post('/email', async (req, res) => {
+  try {
+    const { email, password, name } = req.body || {};
+    const session = await authService.loginWithEmail({ email, password, name });
+    res.json(session);
+  } catch (err) {
+    console.error('[authRoutes] Email sign-in failed:', err.message);
+    res.status(400).json({ error: 'Sign-in failed', message: err.message });
+  }
+});
+
 // Restore logged-in Gmail user + their latest synced library
 router.get('/me', (req, res) => {
   const token = extractBearerToken(req);

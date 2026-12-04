@@ -1,7 +1,9 @@
 const fs = require('fs');
 const path = require('path');
 const openLibraryService = require('./openLibraryService');
+const archiveBookFinder = require('./archiveBookFinder');
 const mangaDetector = require('./mangaDetector');
+const IA_CATALOG_POOLS = require('../catalog/iaCatalogPools.json');
 
 const DEFAULT_INSTRUCTIONS_FILE = path.join(__dirname, '../prompts/folio-concierge.md');
 const PLACEHOLDER_KEY = 'PASTE_YOUR_OWN_API_KEY';
@@ -9,8 +11,18 @@ const PLACEHOLDER_KEY = 'PASTE_YOUR_OWN_API_KEY';
 function getInstructionsPath() {
   const envPath = process.env.AI_INSTRUCTIONS_PATH;
   if (envPath) {
-    const resolved = path.resolve(path.join(__dirname, '../..'), envPath);
-    if (fs.existsSync(resolved)) return resolved;
+    const fromDirname = path.resolve(path.join(__dirname, '../..'), envPath);
+    if (fs.existsSync(fromDirname)) return fromDirname;
+    const fromCwd = path.resolve(process.cwd(), 'backend', envPath);
+    if (fs.existsSync(fromCwd)) return fromCwd;
+  }
+  const candidates = [
+    DEFAULT_INSTRUCTIONS_FILE,
+    path.resolve(process.cwd(), 'backend/src/prompts/folio-concierge.md'),
+    path.resolve(process.cwd(), 'folio-concierge.md'),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
   }
   return DEFAULT_INSTRUCTIONS_FILE;
 }
@@ -49,57 +61,328 @@ function cleanModelReply(text) {
 }
 
 // ---------------------------------------------------------------------------
-// Catalog tool execution (strictly real Folio catalog books)
+// Catalog tool execution (100% live-verified Internet Archive & MangaDex books)
 // ---------------------------------------------------------------------------
-async function executeSearchBooks({ query, mood, genre, maxPages }, catalogMap) {
-  const searchTerms = [query, genre, mood]
-    .map((s) => String(s || '').trim())
-    .filter(Boolean);
-  const q = searchTerms[0] || 'classic literature';
+const INTENT_GENRE_RULES = [
+  {
+    re: /\b(motivat\w*|habit\w*|success\w*|focus\w*|productiv\w*|career\w*|money|wealth|business|startup\w*|mindset|disciplin\w*|goal\w*|stuck|ambiti\w*|leader\w*|atomic|work|rich|inspir\w*)\b/i,
+    genres: ['Memoir & Business', 'Mindset & Psychology', 'Philosophy', 'Non-Fiction'],
+  },
+  {
+    re: /\b(romanc\w*|romantic\w*|love|sweet|breakup|heart\w*|cute|relationship\w*|dating|enemies|kiss\w*|wedding|warm)\b/i,
+    genres: ['Romance', 'Romantasy', 'Literary Fiction'],
+  },
+  {
+    re: /\b(fantas\w*|magic\w*|dragon\w*|fae|court|kingdom\w*|epic|sword\w*|witch\w*|wizard\w*|myth\w*)\b/i,
+    genres: ['Fantasy', 'Romantasy'],
+  },
+  {
+    re: /\b(horror|scary|ghost\w*|haunt\w*|vampir\w*|monster\w*|creepy|terrify\w*|spooky|gothic|macabre|nightmar\w*|supernatural)\b/i,
+    genres: ['Horror'],
+  },
+  {
+    re: /\b(thriller\w*|myster\w*|suspens\w*|dark|crime|twist\w*|murder\w*|psycholog\w*|chilling|detective)\b/i,
+    genres: ['Thriller', 'Horror'],
+  },
+  {
+    re: /\b(sci-fi|scifi|science fiction|space|mars|planet\w*|futur\w*|time|dystopi\w*|alien\w*|cyber\w*|robot\w*|dune)\b/i,
+    genres: ['Sci-Fi', 'Fantasy'],
+  },
+  {
+    re: /\b(classic\w*|timeless|literat\w*|dickens|austen|dostoevsky|fitzgerald|orwell|kafka|tolstoy|short classic)\b/i,
+    genres: ['Classics', 'Literary Fiction', 'Philosophy'],
+  },
+  {
+    re: /\b(philosoph\w*|stoic\w*|meaning|wisdom|life|calm|peace|meditat\w*|think\w*|soul)\b/i,
+    genres: ['Philosophy', 'Mindset & Psychology', 'Classics'],
+  },
+  {
+    re: /\b(histor\w*|civiliz\w*|war\w*|world|human\w*|societ\w*|true stor\w*|biograph\w*|memoir\w*)\b/i,
+    genres: ['History & Ideas', 'Memoir & Business', 'Non-Fiction'],
+  },
+  {
+    re: /\b(art|artist\w*|draw\w*|paint\w*|color\w*|design\w*|creativ\w*|craft\w*)\b/i,
+    genres: ['Art & Craft', 'Non-Fiction'],
+  },
+  {
+    re: /\b(wind down|cozy|comfort\w*|gentl\w*|uplift\w*|feel good|light|weekend|commut\w*)\b/i,
+    genres: ['Literary Fiction', 'Romance', 'Classics'],
+  },
+];
 
-  let results = [];
-  try {
-    if (/manga|anime|comic|graphic novel|shonen|seinen|shojo/i.test(`${q} ${genre || ''}`)) {
-      results = await mangaDetector.getMangaCatalog(8);
-    } else {
-      results = await openLibraryService.searchBooks(q, 10);
-      if ((!results || results.length < 3) && genre) {
-        const slug = String(genre).toLowerCase().replace(/[^a-z0-9]+/g, '_');
-        const bySubj = await openLibraryService.getBooksBySubject(slug, 8);
-        results = [...(results || []), ...(bySubj || [])];
+const STOP_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'that', 'this', 'from', 'books', 'book', 'novel', 'novels',
+  'read', 'reading', 'give', 'recommend', 'something', 'good', 'best', 'great', 'like',
+  'about', 'under', 'pages', 'short', 'long', 'want', 'need', 'please', 'more', 'very',
+]);
+
+function withTimeout(promise, ms, fallback = null) {
+  return Promise.race([
+    promise,
+    new Promise((resolve) => setTimeout(() => resolve(fallback), ms)),
+  ]);
+}
+
+function getUniqueCuratedPool() {
+  const all = Object.values(IA_CATALOG_POOLS || {}).flat();
+  const seen = new Set();
+  const out = [];
+  for (const item of all) {
+    const key = String(item?.title || '').trim().toLowerCase();
+    if (!key || !item?.iaId || seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+  }
+  return out;
+}
+
+async function executeSearchBooks({ query, mood, genre, maxPages }, catalogMap) {
+  const combinedText = [query, genre, mood]
+    .map((s) => String(s || '').trim())
+    .filter(Boolean)
+    .join(' ');
+  const q = String(query || genre || mood || 'classic literature').trim();
+  const maxPagesNum = Number(maxPages) > 0 ? Number(maxPages) : null;
+
+  // 1. Manga requests -> verified MangaDex series with hosted English chapters
+  if (/\b(manga|anime|comic|graphic novel|shonen|seinen|shojo|manhwa|webtoon)\b/i.test(combinedText)) {
+    let mangaResults = [];
+    try {
+      const cleanMangaQ = q.replace(/\b(english|series|great|good|best|recommend|manga)\b/gi, ' ').trim();
+      if (cleanMangaQ.length >= 3) {
+        mangaResults = await mangaDetector.searchManga(cleanMangaQ, 8);
       }
+      if (!mangaResults || mangaResults.length < 4) {
+        const cat = await mangaDetector.getMangaCatalog(8);
+        mangaResults = [...(mangaResults || []), ...(cat || [])];
+      }
+    } catch (err) {
+      console.warn('[aiConcierge] manga search error:', err.message);
     }
-  } catch (err) {
-    console.warn('[aiConcierge] searchBooks error:', err.message);
+
+    const dedupedManga = [];
+    const seenManga = new Set();
+    for (const m of mangaResults || []) {
+      const id = String(m.olid || m.title || '');
+      if (!id || seenManga.has(id.toLowerCase())) continue;
+      if (typeof m.totalChapters === 'number' && m.totalChapters < 1) continue;
+      seenManga.add(id.toLowerCase());
+      const entry = {
+        id,
+        olid: id,
+        title: m.title,
+        author: m.author || 'Unknown Author',
+        coverUrl: m.coverUrl || null,
+        firstPublishYear: m.firstPublishYear || null,
+        rating: m.rating || 4.4,
+        isManga: true,
+        source: 'mangadex',
+        totalVolumes: m.totalVolumes || null,
+        totalChapters: m.totalChapters || null,
+      };
+      catalogMap.set(entry.id.toLowerCase(), entry);
+      catalogMap.set(entry.title.toLowerCase(), entry);
+      dedupedManga.push(entry);
+      if (dedupedManga.length >= 6) break;
+    }
+
+    return dedupedManga.map((b) => ({
+      id: b.id,
+      title: b.title,
+      author: b.author,
+      firstPublishYear: b.firstPublishYear,
+      isManga: true,
+      chapters: b.totalChapters ? `${b.totalChapters} chapters` : undefined,
+    }));
+  }
+
+  // 2. Book requests -> 100% live-verified on Internet Archive!
+  const matchedGenres = new Set();
+  for (const rule of INTENT_GENRE_RULES) {
+    if (rule.re.test(combinedText)) {
+      rule.genres.forEach((g) => matchedGenres.add(g));
+    }
+  }
+
+  const tokens = combinedText
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 3 && !STOP_WORDS.has(w));
+
+  const pool = getUniqueCuratedPool();
+  const scoredPool = pool
+    .map((b) => {
+      let score = (Number(b.rating) || 4.0) * 2;
+      const tLower = String(b.title || '').toLowerCase();
+      const aLower = String(b.author || '').toLowerCase();
+      const gLower = String(b.genre || '').toLowerCase();
+
+      if (matchedGenres.has(b.genre)) {
+        score += 35;
+      }
+      let tokenHits = 0;
+      for (const tok of tokens) {
+        if (tLower.includes(tok)) {
+          score += 32;
+          tokenHits++;
+        } else if (aLower.includes(tok)) {
+          score += 30;
+          tokenHits++;
+        } else if (gLower.includes(tok)) {
+          score += 18;
+          tokenHits++;
+        }
+      }
+      // Prefer older / concise classics & philosophy when reader asks for short books (< 220 pages)
+      if (maxPagesNum && maxPagesNum <= 250) {
+        if (b.genre === 'Classics' || b.genre === 'Philosophy' || b.genre === 'Mindset & Psychology') {
+          score += 14;
+        }
+      }
+      // Slight deterministic shuffle per query so varied prompts get varied top picks
+      let hash = 0;
+      const salt = `${combinedText.toLowerCase()}::${tLower}`;
+      for (let i = 0; i < salt.length; i++) hash = (hash * 31 + salt.charCodeAt(i)) >>> 0;
+      score += (hash % 100) / 25;
+
+      return { b, score, tokenHits };
+    })
+    .sort((x, y) => y.score - x.score);
+
+  // Only keep curated pool candidates that actually match the user's intent (genre OR title/author/genre token)
+  // so we NEVER pad an unmatched topic (like "cooking", "chess", or "Indian mythology") with random novels!
+  const relevantPool = scoredPool.filter(
+    (x) => x.tokenHits > 0 || (matchedGenres.size > 0 && matchedGenres.has(x.b.genre))
+  );
+  const topPoolCandidates = relevantPool.slice(0, 10).map((x) => x.b);
+  const needsLiveSearch = relevantPool.length < 4;
+
+  // Whenever the curated pool has < 4 true matches for the user's topic/author/genre,
+  // run live OpenLibrary + Internet Archive verification in parallel!
+  const liveSearchPromise =
+    needsLiveSearch && tokens.length > 0
+      ? withTimeout(
+          (async () => {
+            const olDocs = await openLibraryService.searchBooks(q, 6);
+            const verifiedOl = await Promise.all(
+              (olDocs || []).slice(0, 5).map(async (doc) => {
+                if (doc.pdfUrl || doc.textUrl) {
+                  return {
+                    id: String(doc.olid || doc.title),
+                    olid: String(doc.olid || doc.title),
+                    title: doc.title,
+                    author: doc.author || 'Unknown Author',
+                    coverUrl: doc.coverUrl || null,
+                    firstPublishYear: doc.firstPublishYear || null,
+                    rating: doc.rating || null,
+                    isManga: false,
+                    iaId: doc.iaId || null,
+                    pdfUrl: doc.pdfUrl || null,
+                    textUrl: doc.textUrl || null,
+                    pageCount: doc.pageCount || null,
+                  };
+                }
+                const found = await withTimeout(
+                  archiveBookFinder.findBook({
+                    title: doc.title,
+                    author: doc.author,
+                    olid: doc.olid,
+                    type: 'pdf',
+                  }),
+                  5800,
+                  null
+                );
+                if (!found || found.status !== 'available' || (!found.pdf?.url && !found.textUrl)) {
+                  return null;
+                }
+                return {
+                  id: String(doc.olid || doc.title),
+                  olid: String(doc.olid || doc.title),
+                  title: doc.title,
+                  author: doc.author || 'Unknown Author',
+                  coverUrl: doc.coverUrl || null,
+                  firstPublishYear: doc.firstPublishYear || null,
+                  rating: doc.rating || null,
+                  isManga: false,
+                  iaId: found.identifier || null,
+                  pdfUrl: found.pdf?.url || null,
+                  textUrl: found.textUrl || null,
+                  pageCount: found.pageCount || null,
+                };
+              })
+            );
+            return verifiedOl.filter(Boolean);
+          })(),
+          7500,
+          []
+        )
+      : Promise.resolve([]);
+
+  const poolChecksPromise = Promise.all(
+    topPoolCandidates.map(async (cand) => {
+      const live = await withTimeout(archiveBookFinder.resolveIaItemLive(cand.iaId), 3000, null);
+      if (!live || !live.pdfUrl) return null;
+      if (live.pageCount && live.pageCount < 30) return null; // skip short previews/excerpts
+      return {
+        id: String(cand.olid || cand.title),
+        olid: String(cand.olid || cand.title),
+        title: cand.title,
+        author: cand.author || 'Unknown Author',
+        coverUrl: cand.coverUrl || null,
+        firstPublishYear: cand.firstPublishYear || null,
+        rating: cand.rating || 4.2,
+        genre: cand.genre || null,
+        isManga: false,
+        iaId: live.iaId,
+        pdfUrl: live.pdfUrl,
+        textUrl: null,
+        pageCount: live.pageCount || null,
+      };
+    })
+  );
+
+  const [liveVerifiedSearch, poolVerifiedRaw] = await Promise.all([
+    liveSearchPromise,
+    poolChecksPromise,
+  ]);
+
+  let combinedVerified = [...(liveVerifiedSearch || []), ...(poolVerifiedRaw || []).filter(Boolean)];
+
+  // If maxPages constraint was requested, favor known concise works & books within that page count
+  if (maxPagesNum) {
+    const KNOWN_SHORT_RE =
+      /\b(metamorphosis|animal farm|great gatsby|stranger|old man and the sea|mice and men|siddhartha|alchemist|meditations|prince|art of war|flatland|jekyll|christmas carol|dorian gray|fahrenheit 451|giver)\b/i;
+    combinedVerified.sort((a, b) => {
+      const aEst = a.pageCount || (KNOWN_SHORT_RE.test(a.title) ? 140 : 320);
+      const bEst = b.pageCount || (KNOWN_SHORT_RE.test(b.title) ? 140 : 320);
+      const aFits = aEst <= maxPagesNum + 35 ? 0 : 1;
+      const bFits = bEst <= maxPagesNum + 35 ? 0 : 1;
+      if (aFits !== bFits) return aFits - bFits;
+      return aEst - bEst;
+    });
   }
 
   const deduped = [];
   const seen = new Set();
-  for (const b of results || []) {
-    const id = b.olid || b.title;
-    if (!id || seen.has(id)) continue;
-    seen.add(id);
-    const entry = {
-      id: String(b.olid || b.title),
-      olid: String(b.olid || b.title),
-      title: b.title,
-      author: b.author || 'Unknown Author',
-      coverUrl: b.coverUrl || null,
-      firstPublishYear: b.firstPublishYear || null,
-      isManga: Boolean(b.isManga),
-      estimatedPages: b.totalChapters ? `${b.totalChapters} chapters` : maxPages ? `~${Math.min(Number(maxPages) || 220, 240)} pages` : null,
-    };
-    catalogMap.set(entry.id.toLowerCase(), entry);
-    catalogMap.set(entry.title.toLowerCase(), entry);
-    deduped.push(entry);
+  for (const b of combinedVerified) {
+    const key = String(b.title || '').trim().toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    catalogMap.set(b.id.toLowerCase(), b);
+    catalogMap.set(key, b);
+    deduped.push(b);
+    if (deduped.length >= 6) break;
   }
 
-  return deduped.slice(0, 8).map((b) => ({
+  return deduped.map((b) => ({
     id: b.id,
     title: b.title,
     author: b.author,
     firstPublishYear: b.firstPublishYear,
-    isManga: b.isManga,
+    genre: b.genre || undefined,
+    pages: b.pageCount || undefined,
+    isManga: false,
   }));
 }
 
@@ -689,10 +972,16 @@ async function chatWithConcierge({ messages = [], userLibrary = {}, clientApiKey
     5
   );
 
+  // Strip internal catalog IDs like "(OL62084534M)" or UUIDs from the visible chat bubble
+  const cleanedDisplayReply = String(outcome.reply || '')
+    .replace(/\s*\((?:id\s*:\s*)?(?:OL\d+[MW]|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\)/gi, '')
+    .replace(/\s*\[(?:id\s*:\s*)?(?:OL\d+[MW]|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\]/gi, '')
+    .trim();
+
   return {
     needsApiKey: false,
     provider,
-    reply: outcome.reply,
+    reply: cleanedDisplayReply || outcome.reply,
     recommendedBooks,
     actions: outcome.actions,
   };
@@ -701,5 +990,6 @@ async function chatWithConcierge({ messages = [], userLibrary = {}, clientApiKey
 module.exports = {
   getConciergeConfig,
   chatWithConcierge,
+  executeSearchBooks,
   PLACEHOLDER_KEY,
 };

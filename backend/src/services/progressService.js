@@ -1,18 +1,24 @@
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
-const progressFile = path.join(__dirname, '../../data/progress.json');
+const IS_SERVERLESS = Boolean(
+  process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.VERCEL
+);
+const progressFile = IS_SERVERLESS
+  ? path.join(os.tmpdir(), 'folio-data', 'progress.json')
+  : path.join(__dirname, '../../data/progress.json');
 
 // Ensure data directory exists
 const dataDir = path.dirname(progressFile);
-if (!fs.existsSync(dataDir)) {
-  fs.mkdirSync(dataDir, { recursive: true });
-}
-
-// Ensure progress file exists
-if (!fs.existsSync(progressFile)) {
-  fs.writeFileSync(progressFile, JSON.stringify({}));
-}
+try {
+  if (!fs.existsSync(dataDir)) {
+    fs.mkdirSync(dataDir, { recursive: true });
+  }
+  if (!fs.existsSync(progressFile)) {
+    fs.writeFileSync(progressFile, JSON.stringify({}));
+  }
+} catch {}
 
 /**
  * Read all progress data

@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { cachePaletteFromImage } from '../utils/coverPalette';
+import { API_ORIGIN } from '../config/apiBase';
 
-const PROXY_IMAGE_BASE = 'http://localhost:5000/api/proxy-image';
+const PROXY_IMAGE_BASE = `${API_ORIGIN}/api/proxy-image`;
 
 export function resolveImageUrl(url) {
   if (!url) return null;

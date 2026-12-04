@@ -114,7 +114,7 @@ export default function CategoryResults() {
                   className={`absolute top-2 right-2 w-8 h-8 rounded-full bg-surface-container-lowest/90 backdrop-blur-sm border border-outline-variant/30 flex items-center justify-center z-10 shadow-xs transition-all cursor-pointer ${
                     isSaved(book.olid, book.title)
                       ? 'opacity-100 text-primary'
-                      : 'opacity-0 group-hover:opacity-100 text-on-surface-variant hover:text-primary'
+                      : 'opacity-100 md:opacity-0 md:group-hover:opacity-100 text-on-surface-variant hover:text-primary'
                   }`}
                 >
                   <span className="material-symbols-outlined text-[17px]" style={{ fontVariationSettings: isSaved(book.olid, book.title) ? "'FILL' 1" : "'FILL' 0" }}>
@@ -136,16 +136,26 @@ export default function CategoryResults() {
                   {book.author}
                 </span>
                 <div className="flex items-center gap-1 text-[11px] text-primary mt-0.5">
-                  <span
-                    className="material-symbols-outlined text-[13px]"
-                    style={{ fontVariationSettings: "'FILL' 1" }}
-                  >
-                    star
-                  </span>
-                  <span className="font-semibold">4.8</span>
-                  <span className="text-on-surface-variant text-[10.5px]">
-                    • {book.firstPublishYear || 'Free'}
-                  </span>
+                  {book.rating ? (
+                    <>
+                      <span
+                        className="material-symbols-outlined text-[13px]"
+                        style={{ fontVariationSettings: "'FILL' 1" }}
+                      >
+                        star
+                      </span>
+                      <span className="font-semibold">{Number(book.rating).toFixed(1)}</span>
+                      {book.firstPublishYear && (
+                        <span className="text-on-surface-variant text-[10.5px]">
+                          • {book.firstPublishYear}
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <span className="text-on-surface-variant text-[11px]">
+                      {book.firstPublishYear || 'Free'}
+                    </span>
+                  )}
                 </div>
               </div>
             </div>

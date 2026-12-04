@@ -1,5 +1,6 @@
 node_modules/
 dist/
+.netlify
 .env
 .env.*
 !.env.example
@@ -13,4 +14,13 @@ backend/data/verified-books.cache
 backend/data/verified-books-cache.json
 backend/data/users.store
 backend/data/auth-secret.key
+backend/ia-verified-probe.tmp.json
+netlify/
+netlify.toml
+frontend/public/_redirects
+folio-icon*
+frontend/public/folio-icon.png
+book-detail-*.jpg
+test_ia.mjs
+test-archive.js
 .DS_Store

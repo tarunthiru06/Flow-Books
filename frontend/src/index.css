@@ -43,3 +43,14 @@
   background: conic-gradient(from var(--angle), #9d3e1a, #f59e0b, #f43f5e, #9d3e1a);
   animation: rotate-angle 4s linear infinite;
 }
+
+/* Hide floating Netlify badge/HUD iframe so it does not cover mobile bottom navigation */
+#nl-badge-frame,
+#nl-hud-frame,
+iframe[title="Powered by Netlify"] {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}

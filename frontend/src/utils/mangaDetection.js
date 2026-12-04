@@ -37,5 +37,44 @@ export const buildBookDetailUrl = (book, categorySlug = '') => {
   if (book?.author && !/unknown/i.test(book.author)) params.set('author', book.author);
   const cover = book?.coverUrl || book?.cover;
   if (cover) params.set('cover', cover);
+  if (book?.pdfUrl || book?.directPdfUrl) params.set('pdf', book.pdfUrl || book.directPdfUrl);
+  if (book?.textUrl || book?.directTextUrl) params.set('textUrl', book.textUrl || book.directTextUrl);
+  if (book?.iaId) params.set('iaId', book.iaId);
+  if (book?.pageCount) params.set('pages', String(book.pageCount));
   return `/book/${encodeURIComponent(id)}?${params.toString()}`;
+};
+
+/**
+ * Builds a direct 1-tap Reader URL for a Currently Reading book when its direct
+ * Internet Archive PDF or Gutenberg text URL is temporarily stored.
+ * Returns null if no temporary direct URL is stored (falls back to BookDetail).
+ */
+export const buildDirectResumeUrl = (book) => {
+  if (!book) return null;
+  const directPdf = book.directPdfUrl || book.pdfUrl || null;
+  const directText = book.directTextUrl || book.textUrl || null;
+  const directCh = book.directChapterId || null;
+
+  if (!directPdf && !directText && !directCh) return null;
+
+  const id = book.olid || 'unknown';
+  const format = directCh ? 'manga' : directText ? 'text' : book.readFormat || 'pdf';
+  const params = new URLSearchParams({ type: format, title: book.title || 'Book' });
+  if (book.author && !/unknown/i.test(book.author)) params.set('author', book.author);
+  const cover = book.coverUrl || book.cover;
+  if (cover) params.set('cover', cover);
+  if (book.iaId) params.set('iaId', book.iaId);
+  if (directPdf) params.set('pdf', directPdf);
+  if (directText) params.set('textUrl', directText);
+  if (directCh) {
+    params.set('chapterIds', directCh);
+    if (book.directVolume) params.set('vol', String(book.directVolume));
+    if (book.directChapterNum) params.set('ch', String(book.directChapterNum));
+  }
+  const totalPages = Number(book.totalPages) || Number(book.pages) || Number(book.pageCount) || 0;
+  if (totalPages > 0) params.set('pages', String(totalPages));
+  const savedPage = Number(book.currentPage) || Number(book.pagesRead) || 0;
+  if (savedPage > 1) params.set('page', String(savedPage));
+
+  return `/read/${encodeURIComponent(id)}?${params.toString()}`;
 };

@@ -12,7 +12,12 @@ const {
  * Strictly verifies English language, title similarity, and author match.
  */
 
+let gutendexDownUntil = 0;
+
 async function getGutenbergUrls(title, author) {
+  if (Date.now() < gutendexDownUntil) {
+    return null;
+  }
   try {
     const cleanTitle = mainTitleOf(title);
     let query = cleanTitle;
@@ -20,11 +25,21 @@ async function getGutenbergUrls(title, author) {
       query += ` ${author}`;
     }
 
-    // languages=en -> only English Project Gutenberg texts
+    // languages=en -> only English Project Gutenberg texts (strict 2.5s timeout so 503s never stall Search)
     const searchUrl = `https://gutendex.com/books/?languages=en&search=${encodeURIComponent(query)}`;
-    const response = await fetch(searchUrl);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2500);
+    let response;
+    try {
+      response = await fetch(searchUrl, { signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
 
     if (!response.ok) {
+      if (response.status >= 500) {
+        gutendexDownUntil = Date.now() + 2 * 60 * 1000;
+      }
       console.error(`Gutendex API error: ${response.status}`);
       return null;
     }
@@ -76,7 +91,7 @@ async function getGutenbergUrls(title, author) {
 
     return null;
   } catch (error) {
-    console.error('Error fetching from Gutendex:', error);
+    gutendexDownUntil = Date.now() + 2 * 60 * 1000;
     return null;
   }
 }

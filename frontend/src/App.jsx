@@ -1,7 +1,9 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom';
-import { AuthProvider } from './context/AuthContext';
 import { LibraryProvider } from './context/LibraryContext';
+import { syncAiScholarRoute } from './services/aiScholarSession';
+import { syncSearchSessionRoute } from './services/searchSession';
+import { syncExploreSessionRoute } from './services/exploreSession';
 import Layout from './components/Layout';
 import ScrollToTop from './components/ScrollToTop';
 import Home from './pages/Home';
@@ -15,6 +17,13 @@ import Reader from './pages/Reader';
 
 function AppContent() {
   const location = useLocation();
+
+  useEffect(() => {
+    syncAiScholarRoute(location.pathname);
+    syncSearchSessionRoute(location.pathname);
+    syncExploreSessionRoute(location.pathname);
+  }, [location.pathname]);
+
   let title = "Folio Books";
   let subtitle = "";
 
@@ -58,14 +67,12 @@ function AppContent() {
 
 function App() {
   return (
-    <AuthProvider>
-      <LibraryProvider>
-        <BrowserRouter>
-          <ScrollToTop />
-          <AppContent />
-        </BrowserRouter>
-      </LibraryProvider>
-    </AuthProvider>
+    <LibraryProvider>
+      <BrowserRouter>
+        <ScrollToTop />
+        <AppContent />
+      </BrowserRouter>
+    </LibraryProvider>
   );
 }
 

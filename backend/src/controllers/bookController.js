@@ -7,7 +7,7 @@ const pdfStreamCache = require('../services/pdfStreamCache');
 
 const getTrendingBooks = async (req, res) => {
   try {
-    const books = await openLibraryService.getBooksBySubject('fiction', 6);
+    const books = await openLibraryService.getBooksBySubject('featured_this_month', 5);
     res.json(books);
   } catch (error) {
     console.error('Error fetching trending books:', error);
@@ -15,10 +15,50 @@ const getTrendingBooks = async (req, res) => {
   }
 };
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const getRecommendations = async (req, res) => {
+  try {
+    const seedTitle = String(req.query.seedTitle || '').trim();
+    const seedAuthor = String(req.query.seedAuthor || '').trim();
+    const seedOlid = String(req.query.seedOlid || '').trim();
+    const isManga =
+      req.query.isManga === '1' ||
+      req.query.isManga === 'true' ||
+      UUID_RE.test(seedOlid);
+    const limit = Math.min(8, Math.max(1, parseInt(req.query.limit, 10) || 4));
+    const excludeTitles = String(req.query.exclude || '')
+      .split('||')
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    if (isManga) {
+      const mangaData = await mangaDetector.getMangaRecommendations({
+        seedTitle,
+        seedOlid,
+        excludeTitles,
+        limit,
+      });
+      return res.json(mangaData);
+    }
+
+    const data = await openLibraryService.getRecommendations({
+      seedTitle,
+      seedAuthor,
+      excludeTitles,
+      limit,
+    });
+    res.json(data);
+  } catch (error) {
+    console.error('Error fetching recommendations:', error);
+    res.status(500).json({ error: 'Failed to fetch recommendations', message: error.message });
+  }
+};
+
 const getBooksByCategory = async (req, res) => {
   try {
     const { categoryName } = req.params;
-    const limit = parseInt(req.query.limit) || 8;
+    const limit = parseInt(req.query.limit) || 18;
     
     // Map categories to Open Library subject slugs
     const categoryMapping = {
@@ -71,14 +111,31 @@ const searchBooks = async (req, res) => {
       return res.json(mangaOnly.map(({ _matchScore, _exact, ...rest }) => rest));
     }
 
-    // Search MangaDex (for manga series) and OpenLibrary (for books) in parallel
+    // Search MangaDex (for manga series) and Internet Archive (for books) in parallel with hard 3.4s cap
+    const withCap = (p, ms, fb) =>
+      Promise.race([p, new Promise((resolve) => setTimeout(() => resolve(fb), ms))]);
+
     const [mangaSettled, booksSettled] = await Promise.allSettled([
-      mangaDetector.searchManga(rawQ, 8),
-      openLibraryService.searchBooks(rawQ, 20),
+      withCap(mangaDetector.searchManga(rawQ, 8), 3500, []),
+      withCap(openLibraryService.searchBooks(rawQ, 16), 6500, []),
     ]);
 
-    const mangaResults = mangaSettled.status === 'fulfilled' ? mangaSettled.value || [] : [];
+    const rawMangaResults = mangaSettled.status === 'fulfilled' ? mangaSettled.value || [] : [];
     const bookResults = booksSettled.status === 'fulfilled' ? booksSettled.value || [] : [];
+
+    // Filter out incidental MangaDex anthology/biography hits whose visible title doesn't match the query
+    // (e.g. "Comic Edition: World..." showing up when searching "anne frank")
+    const qTokensForManga = rawQ
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length >= 3);
+    const mangaResults = rawMangaResults.filter((m) => {
+      const mTitleLow = String(m.title || '').toLowerCase();
+      const mAuthorLow = String(m.author || '').toLowerCase();
+      if (!qTokensForManga.length) return true;
+      return qTokensForManga.some((tok) => mTitleLow.includes(tok) || mAuthorLow.includes(tok));
+    });
 
     // Compact alphanumeric helper (normalizes × -> x, strips punctuation/spaces) to strip ALL OpenLibrary
     // tankobon/volume duplicates ("Spy x Family, Vol. 1", "Attack on Titan, Vol. 1") when MangaDex matched the series
@@ -112,8 +169,15 @@ const searchBooks = async (req, res) => {
 
     const cleanManga = mangaResults.map(({ _matchScore, _exact, altCompacts, ...rest }) => rest);
 
-    // Put exact/high-confidence MangaDex matches first when searching a manga name, otherwise interleave cleanly
-    const hasStrongMangaHit = mangaResults.some((m) => m._exact || (m._matchScore || 0) >= 60);
+    // Put exact/high-confidence MangaDex matches first ONLY when the visible manga title strongly matches
+    const hasStrongMangaHit = mangaResults.some((m) => {
+      const mLow = String(m.title || '').toLowerCase();
+      return (
+        (m._exact || (m._matchScore || 0) >= 60) &&
+        (mLow.includes(rawQ.toLowerCase()) ||
+          (qTokensForManga.length > 0 && qTokensForManga.every((t) => mLow.includes(t))))
+      );
+    });
     const combined = hasStrongMangaHit
       ? [...cleanManga, ...filteredBooks]
       : [...filteredBooks.slice(0, 6), ...cleanManga, ...filteredBooks.slice(6)];
@@ -160,11 +224,33 @@ const getTextContent = async (req, res) => {
   }
 }
 
+// Lightweight single-item Internet Archive PDF verifier for Phase 2 Search background URL locking
+const verifyIaItem = async (req, res) => {
+  try {
+    const iaId = String(req.query.iaId || '').trim();
+    if (!iaId) {
+      return res.status(400).json({ available: false, error: 'iaId is required' });
+    }
+    const live = await archiveBookFinder.resolveIaItemLive(iaId);
+    if (!live || !live.pdfUrl || (live.pageCount && live.pageCount < 25)) {
+      return res.json({ available: false, iaId });
+    }
+    return res.json({
+      available: true,
+      iaId: live.iaId,
+      pdfUrl: live.pdfUrl,
+      pageCount: live.pageCount || null,
+    });
+  } catch (error) {
+    return res.json({ available: false });
+  }
+};
+
 // Detect + verify (deterministic bookDetector / mangaDetector, no LLM) the correct edition for a book or manga
 const resolveArchiveBook = async (req, res) => {
   try {
-    const { title, author, olid, lang, type, includePages, chapterIds } = req.query;
-    if (!title && !chapterIds) {
+    const { title, author, olid, iaId, lang, type, includePages, chapterIds } = req.query;
+    if (!title && !chapterIds && !iaId) {
       return res.status(400).json({ error: 'title or chapterIds query param is required' });
     }
     if (type === 'manga') {
@@ -175,12 +261,37 @@ const resolveArchiveBook = async (req, res) => {
         includePages: includePages === 'true' || includePages === '1',
         chapterIds: chapterIds || null,
       });
-      // If MangaDex had no chapters and IA comic fallback also didn't find it, try normal book + Gutenberg fallback
-      if (mangaResult.status === 'available') {
+      // Always return MangaDex result directly for actual MangaDex series / chapter requests (never fall through to non-MangaDex sources).
+      // Only fall through to regular book resolution if an OpenLibrary book (OL...M/W) was mis-routed with ?type=manga and didn't match MangaDex.
+      const isOpenLibraryBookId = Boolean(olid && /^OL\d+[MW]$/i.test(olid));
+      if (mangaResult.status === 'available' || chapterIds || mangaResult.matchedMangaDexSeries || !isOpenLibraryBookId) {
         return res.json(mangaResult);
       }
-      if (chapterIds) {
-        return res.json(mangaResult);
+    }
+
+    // Fast-path: if an Internet Archive identifier (`iaId` or non-OpenLibrary `olid`) was supplied directly, resolve its PDF in ~300ms
+    const candidateIaId =
+      iaId ||
+      (olid && olid !== 'unknown' && !/^OL\d+[MW]$/i.test(olid) && !UUID_RE.test(olid) ? olid : null);
+    if (candidateIaId) {
+      const directLive = await archiveBookFinder.resolveIaItemLive(candidateIaId);
+      if (directLive && directLive.pdfUrl) {
+        return res.json({
+          status: 'available',
+          format: 'pdf',
+          source: 'archive',
+          identifier: directLive.iaId,
+          title: title || candidateIaId,
+          creator: author || '',
+          language: 'eng',
+          pageCount: directLive.pageCount || null,
+          pdf: { url: directLive.pdfUrl },
+          verification: {
+            approved: true,
+            confidence: 0.96,
+            reason: 'Verified Internet Archive edition',
+          },
+        });
       }
     }
     const result = await archiveBookFinder.findBook({
@@ -253,8 +364,10 @@ const getProgress = async (req, res) => {
 
 module.exports = {
   getTrendingBooks,
+  getRecommendations,
   getBooksByCategory,
   searchBooks,
+  verifyIaItem,
   getReadingUrls,
   getTextContent,
   resolveArchiveBook,

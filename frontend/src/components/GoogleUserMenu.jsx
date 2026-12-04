@@ -175,39 +175,25 @@ export default function GoogleUserMenu({ variant = 'header' }) {
           type="button"
           onClick={signInWithGoogle}
           disabled={isSigningIn}
-          className="flex items-center gap-2 rounded-full bg-white hover:bg-[#f8f6f2] text-[#1f1a16] border border-[#dcd6cc] px-3.5 py-1.5 text-[13px] font-semibold shadow-2xs transition-all cursor-pointer disabled:opacity-60 shrink-0"
+          className="flex items-center gap-1.5 sm:gap-2 rounded-full bg-white hover:bg-[#f8f6f2] text-[#1f1a16] border border-[#dcd6cc] px-2.5 sm:px-3.5 py-1.5 text-[12px] sm:text-[13px] font-semibold shadow-2xs transition-all cursor-pointer disabled:opacity-60 shrink-0"
         >
           <GoogleLogoSvg className="w-4 h-4 shrink-0" />
-          <span>{isSigningIn ? 'Signing in...' : 'Sign in with Google'}</span>
+          <span className="sm:hidden">{isSigningIn ? '...' : 'Sign in'}</span>
+          <span className="hidden sm:inline">{isSigningIn ? 'Signing in...' : 'Sign in with Google'}</span>
         </button>
       ) : (
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
           title={`Signed in as ${user.email}`}
-          className="flex items-center gap-2 rounded-full bg-white hover:bg-[#f8f6f2] text-[#1f1a16] border border-[#e2dcd3] pl-1.5 pr-3 py-1 shadow-2xs transition-all cursor-pointer shrink-0"
+          className="flex items-center gap-1.5 sm:gap-2 rounded-full bg-white hover:bg-[#f8f6f2] text-[#1f1a16] border border-[#e2dcd3] pl-1 pr-2 sm:pl-1.5 sm:pr-3 py-1 shadow-2xs transition-all cursor-pointer shrink-0"
         >
           <UserAvatar user={user} sizeClass="w-7 h-7" textClass="text-[11px]" />
           <span className="hidden sm:inline text-[12.5px] font-semibold max-w-[130px] truncate">
             {user.name?.split(' ')[0] || user.email}
           </span>
-          <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" title="Synced to Gmail" />
+          <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" title="Synced" />
         </button>
-      )}
-
-      {authError && (
-        <div className="absolute right-0 top-full mt-2 w-80 rounded-xl bg-white border border-red-200 shadow-xl p-3 z-50 text-left">
-          <div className="flex items-start justify-between gap-2">
-            <p className="text-[12px] text-red-700 leading-snug">{authError}</p>
-            <button
-              type="button"
-              onClick={clearAuthError}
-              className="text-xs text-gray-400 hover:text-gray-700 cursor-pointer"
-            >
-              ✕
-            </button>
-          </div>
-        </div>
       )}
 
       {open && user && (

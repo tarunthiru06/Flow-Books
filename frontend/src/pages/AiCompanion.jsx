@@ -3,8 +3,15 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import BookCover from '../components/BookCover';
 import { useLibrary } from '../context/LibraryContext';
 import { buildBookDetailUrl } from '../utils/mangaDetection';
+import { API_ORIGIN } from '../config/apiBase';
+import { prefetchBookOnHover, cancelBookHoverPrefetch } from '../services/api';
+import {
+  getAiScholarMessages,
+  saveAiScholarMessages,
+  clearAiScholarSession,
+} from '../services/aiScholarSession';
 
-const AI_CHAT_URL = 'http://localhost:5000/api/ai/chat';
+const AI_CHAT_URL = `${API_ORIGIN}/api/ai/chat`;
 const LOCAL_KEY_STORAGE = 'folio_concierge_local_api_key';
 
 function isValidUserKey(val) {
@@ -24,7 +31,7 @@ export default function AiCompanion() {
   const location = useLocation();
   const { savedBooks, readingBooks, completedBooks, saveBook, isSaved } = useLibrary();
 
-  const [messages, setMessages] = useState([]);
+  const [messages, setMessages] = useState(() => getAiScholarMessages());
   const [inputValue, setInputValue] = useState('');
   const [isTyping, setIsTyping] = useState(false);
 
@@ -57,6 +64,26 @@ export default function AiCompanion() {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isTyping]);
 
+  // Persist active AI Scholar session + temporary IA book URLs while AI Scholar remains open
+  useEffect(() => {
+    if (messages.length > 0) {
+      saveAiScholarMessages(messages);
+    }
+  }, [messages]);
+
+  const handleResetSession = () => {
+    clearAiScholarSession();
+    setMessages([]);
+    setInputValue('');
+  };
+
+  const handleCloseScholarWindow = () => {
+    clearAiScholarSession();
+    setMessages([]);
+    setInputValue('');
+    navigate('/');
+  };
+
   const executeToolActions = (actions = []) => {
     for (const act of actions) {
       if (!act?.book) continue;
@@ -65,10 +92,14 @@ export default function AiCompanion() {
       } else if (act.type === 'openBook') {
         navigate(buildBookDetailUrl(act.book));
       } else if (act.type === 'startReading') {
-        const type = act.book.isManga ? 'manga' : 'pdf';
+        const type = act.book.isManga ? 'manga' : act.book.textUrl ? 'text' : 'pdf';
         const p = new URLSearchParams({ type, title: act.book.title });
         if (act.book.author) p.set('author', act.book.author);
         if (act.book.coverUrl) p.set('cover', act.book.coverUrl);
+        if (act.book.pdfUrl) p.set('pdf', act.book.pdfUrl);
+        if (act.book.textUrl) p.set('textUrl', act.book.textUrl);
+        if (act.book.iaId) p.set('iaId', act.book.iaId);
+        if (act.book.pageCount) p.set('pages', String(act.book.pageCount));
         navigate(`/read/${encodeURIComponent(act.book.olid || act.book.id)}?${p}`);
       }
     }
@@ -190,9 +221,34 @@ export default function AiCompanion() {
   };
 
   return (
-    <div className="flex flex-col h-[calc(100vh-5rem)] w-full max-w-4xl mx-auto px-4 py-4 md:py-6 gap-4 relative">
-      {/* Subtle button to update API key anytime */}
-      <div className="flex justify-end shrink-0">
+    <div className="flex flex-col h-[calc(100dvh-8.5rem)] md:h-[calc(100dvh-4.5rem)] w-full max-w-4xl mx-auto px-3.5 sm:px-4 py-3 md:py-6 gap-3 sm:gap-4 relative">
+      {/* Top bar: New Chat / Close AI Scholar session + Change API Key */}
+      <div className="flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2">
+          {messages.length > 0 && (
+            <>
+              <button
+                type="button"
+                onClick={handleResetSession}
+                title="Clear conversation and fetch fresh books"
+                className="px-3 py-1.5 rounded-full border border-outline-variant/40 bg-white hover:bg-surface-container-low text-xs font-medium text-on-surface-variant hover:text-on-surface flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[15px] text-primary">refresh</span>
+                <span>New Chat</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleCloseScholarWindow}
+                title="Close AI Scholar and clear temporary book URLs"
+                className="px-3 py-1.5 rounded-full border border-outline-variant/40 bg-white hover:bg-surface-container-low text-xs font-medium text-on-surface-variant hover:text-on-surface flex items-center gap-1 shadow-2xs transition-colors cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[15px]">close</span>
+                <span>Close</span>
+              </button>
+            </>
+          )}
+        </div>
+
         <button
           type="button"
           onClick={handleOpenChangeKey}
@@ -245,6 +301,8 @@ export default function AiCompanion() {
                       return (
                         <div
                           key={book.id || book.olid}
+                          onMouseEnter={() => prefetchBookOnHover(book)}
+                          onMouseLeave={() => cancelBookHoverPrefetch()}
                           className="bg-white border border-outline-variant/30 rounded-xl p-3 flex gap-3.5 shadow-2xs hover:shadow-md transition-all"
                         >
                           <div

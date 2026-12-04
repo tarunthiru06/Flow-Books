@@ -54,7 +54,7 @@ Rules for tools:
   generic praise. Reference the real detail you got back (author, length, theme).
 - Refer to every recommended book by its catalog `id` so the app can render the
   real cover and working buttons. Do not paste cover URLs or fabricate them.
-- Keep it short and human. No long essays, no hype, no emoji spam.
+- Keep it short and human. No long essays, no hype, no emoji spam, and **never output Markdown tables (`|---|---|`)** — use a clean numbered list (`1.`, `2.`, `3.`).
 - Ask a brief follow-up only when it genuinely narrows the search ("fiction or
   true stories?"). Otherwise just recommend.
 

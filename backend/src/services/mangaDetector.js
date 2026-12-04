@@ -18,7 +18,6 @@
  * ---------------------------------------------------------------------------
  */
 const detector = require('./bookDetector');
-const archiveBookFinder = require('./archiveBookFinder');
 
 const { normText, titleTokens, mainTitleOf, titleSimilarity } = detector;
 
@@ -185,10 +184,10 @@ function scoreMangaCandidate(manga, parsed, expectedAuthor) {
   const primaryEnClean = cleanEditionTag(primaryEn);
   const primaryEnSim = primaryEnClean
     ? Math.max(
-        titleSimilarity(parsed.seriesTitle, primaryEnClean),
-        titleSimilarity(parsed.seriesTitle, mainTitleOf(primaryEnClean)),
-        titleSimilarity(parsed.originalTitle, primaryEnClean)
-      )
+      titleSimilarity(parsed.seriesTitle, primaryEnClean),
+      titleSimilarity(parsed.seriesTitle, mainTitleOf(primaryEnClean)),
+      titleSimilarity(parsed.originalTitle, primaryEnClean)
+    )
     : null;
 
   const allTitles = (primaryEnSim !== null && primaryEnSim < 0.5)
@@ -449,27 +448,20 @@ function extractSeriesMetadata(manga) {
 }
 
 /**
- * Builds a structured Volume -> Chapters index for a MangaDex series, including
+ * Builds a structured Volume -> Chapters index for a MangaDex series using
+ * strictly MangaDex's self-hosted English chapters (`includeExternalUrl=0`) and
  * official per-volume cover art from MangaDex's /cover endpoint.
- * When `allowExternal` is true (for search & direct series views), also supports
- * official licensed MangaDex series whose English chapters link to MangaPlus /
- * Kodansha / Viz or whose volumes are indexed via official MangaDex volume covers.
+ * Never returns external URLs (`mangaplus`, `tapas`, `viz`, etc.).
+ * If a canonical B&W MangaDex entry has 0 self-hosted English chapters while
+ * another verified MangaDex edition of the exact same series (e.g. Official Colored)
+ * hosts English chapters on MangaDex, automatically resolves those hosted chapters.
  */
-async function fetchVolumesIndex(mangaId, defaultCoverUrl = null, mangaObj = null, { allowExternal = false } = {}) {
-  const cacheKey = `${mangaId}:${allowExternal ? 'ext' : 'hosted'}`;
+async function fetchVolumesIndex(mangaId, defaultCoverUrl = null, mangaObj = null, { skipAltLookup = false } = {}) {
+  const cacheKey = `${mangaId}:hosted`;
   const cached = volumesIndexCache.get(cacheKey);
   if (cached && Date.now() < cached.expiry) return cached.data;
 
-  // Also reuse hosted cache if already populated with hosted volumes
-  if (allowExternal && volumesIndexCache.has(`${mangaId}:hosted`)) {
-    const hostedHit = volumesIndexCache.get(`${mangaId}:hosted`);
-    if (hostedHit && Date.now() < hostedHit.expiry && hostedHit.data?.volumes?.length > 0) {
-      return hostedHit.data;
-    }
-  }
-
-  const extParam = allowExternal ? '' : '&includeExternalUrl=0';
-  const feedUrl = `${MANGADEX}/manga/${mangaId}/feed?translatedLanguage[]=en${extParam}&contentRating[]=safe&contentRating[]=suggestive&contentRating[]=erotica&order[volume]=asc&order[chapter]=asc&limit=500&includes[]=scanlation_group`;
+  const feedUrl = `${MANGADEX}/manga/${mangaId}/feed?translatedLanguage[]=en&includeExternalUrl=0&contentRating[]=safe&contentRating[]=suggestive&contentRating[]=erotica&order[volume]=asc&order[chapter]=asc&limit=500&includes[]=scanlation_group`;
   const coverUrl = `${MANGADEX}/cover?manga[]=${mangaId}&limit=100&order[volume]=asc`;
   const mangaUrl = `${MANGADEX}/manga/${mangaId}?includes[]=author&includes[]=artist&includes[]=cover_art`;
 
@@ -497,71 +489,72 @@ async function fetchVolumesIndex(mangaId, defaultCoverUrl = null, mangaObj = nul
     }
   }
 
-  // 1. Prefer hosted English chapters with real pages
+  // 1. Self-hosted English chapters on MangaDex with real pages (strictly no externalUrl)
   let valid = rawChapters.filter((ch) => {
     const attrs = ch.attributes || {};
     return !attrs.externalUrl && Number(attrs.pages) >= 8;
   });
 
-  // 2. If allowExternal is enabled and no self-hosted scans exist, include official external English chapters (MangaPlus / Kodansha / Viz)
-  let usingExternalChapters = false;
-  if (!valid.length && allowExternal) {
-    valid = rawChapters.filter((ch) => {
-      const attrs = ch.attributes || {};
-      return Boolean(attrs.externalUrl);
-    });
-    if (valid.length) usingExternalChapters = true;
+  // 2. If this canonical MangaDex entry has 0 self-hosted English chapters, check whether
+  //    MangaDex hosts another verified edition of the exact same series (e.g. Official Colored)
+  if (!valid.length && !skipAltLookup && effectiveManga) {
+    const seriesName = getDisplayTitle(effectiveManga)
+      .replace(/\s*\((?:official|digital|fan)\s+colored[^)]*\)/gi, '')
+      .replace(/[×✕✖]/g, ' x ')
+      .trim();
+    if (seriesName && seriesName !== 'Unknown Manga') {
+      try {
+        const altRatings = '&hasAvailableChapters=true&availableTranslatedLanguage[]=en&contentRating[]=safe&contentRating[]=suggestive&includes[]=author&includes[]=artist';
+        const altSearchUrls = [
+          `${MANGADEX}/manga?title=${encodeURIComponent(`${seriesName} Colored`)}&limit=8${altRatings}`,
+          `${MANGADEX}/manga?title=${encodeURIComponent(seriesName)}&limit=8${altRatings}`,
+        ];
+        const altSettled = await Promise.allSettled(altSearchUrls.map((u) => getJson(u)));
+        const altById = new Map();
+        for (const r of altSettled) {
+          if (r.status !== 'fulfilled') continue;
+          for (const m of r.value?.data || []) {
+            if (m?.id && m.id !== mangaId && !altById.has(m.id)) altById.set(m.id, m);
+          }
+        }
+        const altParsed = parseMangaQuery(seriesName);
+        const altCandidates = [...altById.values()]
+          .map((m) => ({ manga: m, ...scoreMangaCandidate(m, altParsed, meta.author) }))
+          .filter((c) => !c.isSpinoff && c.authorOk !== false && (c.exact || c.titleScore >= 0.88))
+          .sort((a, b) => b.score - a.score);
+
+        for (const altCand of altCandidates.slice(0, 2)) {
+          const altFeed = await getJson(
+            `${MANGADEX}/manga/${altCand.manga.id}/feed?translatedLanguage[]=en&includeExternalUrl=0&contentRating[]=safe&contentRating[]=suggestive&order[volume]=asc&order[chapter]=asc&limit=500&includes[]=scanlation_group`
+          );
+          const altValid = (altFeed?.data || []).filter((ch) => {
+            const attrs = ch.attributes || {};
+            return !attrs.externalUrl && Number(attrs.pages) >= 8;
+          });
+          if (altValid.length >= 5) {
+            valid = altValid;
+            break;
+          }
+        }
+      } catch {
+        // Ignore alternate MangaDex lookup errors
+      }
+    }
   }
 
-  // 3. If allowExternal is enabled and MangaDex has official volume covers (e.g. licensed series with 0 scanlations),
-  //    build clean official Volume entries from MangaDex's volume cover index linking to the official reader / MangaDex page
-  if (!valid.length && allowExternal && volumeCoverMap.size > 0) {
-    const links = effectiveManga?.attributes?.links || {};
-    const officialExternalBase =
-      links.engtl ||
-      (mangaId ? `https://mangadex.org/title/${mangaId}` : null);
-
-    const sortedCoverVols = [...volumeCoverMap.keys()].sort((a, b) => parseFloat(a) - parseFloat(b));
-    const volumesFromCovers = sortedCoverVols.map((volKey, i) => {
-      const chStart = i * 4 + 1;
-      const chId = `${mangaId}-vol-${volKey}`;
-      const chObj = {
-        id: chId,
-        chapter: String(chStart),
-        title: `Volume ${volKey} (Official Edition)`,
-        volume: volKey,
-        pages: 192,
-        group: 'Official English Edition',
-        publishAt: null,
-        externalUrl: officialExternalBase,
-      };
-      return {
-        volume: volKey,
-        label: `Volume ${volKey}`,
-        coverUrl: volumeCoverMap.get(volKey) || fallbackSeriesCover || null,
-        chapterCount: 1,
-        chapterRange: `Vol. ${volKey}`,
-        totalPages: 192,
-        firstChapterId: chId,
-        chapterIds: [chId],
-        chapters: [chObj],
-      };
-    });
-
-    const coverOnlyIndex = {
-      volumes: volumesFromCovers,
-      totalVolumes: volumesFromCovers.length,
-      totalChapters: volumesFromCovers.length,
-      totalPages: volumesFromCovers.length * 192,
+  if (!valid.length) {
+    const emptyIndex = {
+      volumes: [],
+      totalVolumes: 0,
+      totalChapters: 0,
+      totalPages: 0,
       coverUrl: fallbackSeriesCover,
       hasHostedPages: false,
       ...meta,
     };
-    volumesIndexCache.set(cacheKey, { data: coverOnlyIndex, expiry: Date.now() + CACHE_TTL_MS });
-    return coverOnlyIndex;
+    volumesIndexCache.set(cacheKey, { data: emptyIndex, expiry: Date.now() + CACHE_TTL_MS });
+    return emptyIndex;
   }
-
-  if (!valid.length) return { volumes: [], totalChapters: 0, totalPages: 0, coverUrl: fallbackSeriesCover };
 
   // Sort by chapter number ascending; prefer entries that have an explicit volume tag and higher page count
   valid.sort((a, b) => {
@@ -576,7 +569,7 @@ async function fetchVolumesIndex(mangaId, defaultCoverUrl = null, mangaObj = nul
     return Number(b.attributes?.pages || 0) - Number(a.attributes?.pages || 0);
   });
 
-  // Deduplicate by chapter number
+  // Deduplicate by chapter number (strictly hosted chapters only, externalUrl always null)
   const deduped = [];
   const seenChapters = new Set();
   for (const ch of valid) {
@@ -592,14 +585,14 @@ async function fetchVolumesIndex(mangaId, defaultCoverUrl = null, mangaObj = nul
       chapter: chNum || String(deduped.length + 1),
       title: attrs.title ? String(attrs.title).trim() : null,
       volume: attrs.volume != null && attrs.volume !== '' && attrs.volume !== 'none' ? String(attrs.volume).trim() : null,
-      pages: Number(attrs.pages) || (attrs.externalUrl ? 24 : 0),
-      group: groupRel?.attributes?.name || (attrs.externalUrl ? 'Official Simulpub' : null),
+      pages: Number(attrs.pages) || 0,
+      group: groupRel?.attributes?.name || null,
       publishAt: attrs.publishAt || null,
-      externalUrl: attrs.externalUrl || null,
+      externalUrl: null,
     });
   }
 
-  // Group chapters into Volumes (also include any extra official MangaDex volume covers so the full volume shelf appears)
+  // Group chapters into Volumes
   const CHAPTERS_PER_AUTO_VOLUME = 7;
   const volumeGroups = new Map();
 
@@ -623,29 +616,6 @@ async function fetchVolumesIndex(mangaId, defaultCoverUrl = null, mangaObj = nul
     volumeGroups.get(volKey).push({ ...ch, volume: volKey });
   }
 
-  // If official external series (e.g. Spy x Family) has 14+ official volume covers in /cover while MangaPlus only keeps first 3 + latest 3 free chapters,
-  // populate the missing official volumes from volumeCoverMap so all official volumes display cleanly on the Volume shelf!
-  if (usingExternalChapters && volumeCoverMap.size > volumeGroups.size) {
-    const firstExtUrl = deduped[0]?.externalUrl || `https://mangadex.org/title/${mangaId}`;
-    for (const [volKey] of volumeCoverMap.entries()) {
-      if (!volumeGroups.has(volKey)) {
-        const chId = `${mangaId}-vol-${volKey}`;
-        volumeGroups.set(volKey, [
-          {
-            id: chId,
-            chapter: `Vol. ${volKey}`,
-            title: `Volume ${volKey} (Official Edition)`,
-            volume: volKey,
-            pages: 192,
-            group: 'Official Edition',
-            publishAt: null,
-            externalUrl: firstExtUrl,
-          },
-        ]);
-      }
-    }
-  }
-
   // Sort volumes numerically
   const sortedVolKeys = [...volumeGroups.keys()].sort((a, b) => {
     const na = parseFloat(a);
@@ -663,8 +633,8 @@ async function fetchVolumesIndex(mangaId, defaultCoverUrl = null, mangaObj = nul
       String(firstCh).startsWith('Vol.')
         ? firstCh
         : chList.length > 1 && firstCh !== lastCh
-        ? `Ch. ${firstCh} – ${lastCh}`
-        : `Ch. ${firstCh}`;
+          ? `Ch. ${firstCh} – ${lastCh}`
+          : `Ch. ${firstCh}`;
     const volPages = chList.reduce((sum, c) => sum + (c.pages || 0), 0);
     totalPagesAll += volPages;
 
@@ -687,7 +657,7 @@ async function fetchVolumesIndex(mangaId, defaultCoverUrl = null, mangaObj = nul
     totalChapters: deduped.length,
     totalPages: totalPagesAll,
     coverUrl: fallbackSeriesCover,
-    hasHostedPages: !usingExternalChapters,
+    hasHostedPages: true,
     ...meta,
   };
 
@@ -701,7 +671,7 @@ async function fetchVolumesIndex(mangaId, defaultCoverUrl = null, mangaObj = nul
 async function findManga({ title, author, olid, includePages = false, chapterIds = null }) {
   if (!title || !title.trim()) throw new Error('title is required');
 
-  // If specific chapterIds were requested (e.g. from Reader), fetch their pages directly
+  // If specific chapterIds were requested (e.g. from Reader), fetch their pages directly from MangaDex at-home
   if (chapterIds) {
     const chData = await getMangaChapterPages(chapterIds);
     return {
@@ -732,17 +702,17 @@ async function findManga({ title, author, olid, includePages = false, chapterIds
   const started = Date.now();
   const parsed = parseMangaQuery(title);
 
-  // Fast-path: if `olid` is already a MangaDex UUID (from catalog or search), build/read the Volume & Chapter index directly
+  // Fast-path: if `olid` is already a MangaDex UUID (from catalog or search), build/read the hosted Volume & Chapter index directly
+  let matchedSeriesMeta = null;
   if (olid && UUID_RE.test(olid)) {
     try {
-      const indexData = await fetchVolumesIndex(olid, null, null, { allowExternal: true });
+      const indexData = await fetchVolumesIndex(olid, null, null);
       if (indexData.volumes.length > 0) {
         const targetVol = parsed.volume
           ? indexData.volumes.find((v) => v.volume === String(parsed.volume)) || indexData.volumes[0]
           : indexData.volumes[0];
         const firstCh = targetVol.chapters[0];
-        const pages =
-          includePages && firstCh && !firstCh.externalUrl ? await fetchChapterPageUrls(firstCh.id) : [];
+        const pages = includePages && firstCh ? await fetchChapterPageUrls(firstCh.id) : [];
 
         const result = {
           status: 'available',
@@ -783,6 +753,16 @@ async function findManga({ title, author, olid, includePages = false, chapterIds
         cache.set(cacheKey, { data: result, expiry: Date.now() + CACHE_TTL_MS });
         return result;
       }
+      matchedSeriesMeta = {
+        identifier: olid,
+        title: parsed.seriesTitle || title,
+        author: indexData.author || author || null,
+        coverUrl: indexData.coverUrl || null,
+        description: indexData.description || '',
+        seriesStatus: indexData.seriesStatus || 'Ongoing',
+        year: indexData.year || null,
+        genres: indexData.genres || [],
+      };
     } catch (fastErr) {
       console.warn(`[mangaDetector] UUID fast-path failed for ${olid}: ${fastErr.message}`);
     }
@@ -818,113 +798,97 @@ async function findManga({ title, author, olid, includePages = false, chapterIds
     return true;
   });
 
-  // 2. Inspect top plausible candidates: prefer hosted English chapters first, then allow official external/cover-indexed MangaDex series
-  for (const allowExtPass of [false, true]) {
-    for (const cand of plausible.slice(0, 6)) {
-      try {
-        const indexData = await fetchVolumesIndex(cand.manga.id, null, cand.manga, {
-          allowExternal: allowExtPass,
-        });
-        if (!indexData.volumes.length || (!allowExtPass && indexData.totalPages < MIN_MANGA_PAGES)) {
-          if (allowExtPass) {
-            rejected.push({ identifier: cand.manga.id, reason: `no English chapters or volumes ("${cand.displayTitle}")` });
-          }
-          continue;
-        }
-
-        let confidence = 0.35 + cand.titleScore * 0.35;
-        if (cand.exact) confidence += 0.12;
-        if (cand.authorOk === true) confidence += 0.1;
-        if (indexData.totalPages >= 40) confidence += 0.06;
-        confidence = +Math.min(0.98, confidence).toFixed(2);
-
-        if (confidence < MIN_CONFIDENCE) {
-          if (allowExtPass) rejected.push({ identifier: cand.manga.id, reason: `low confidence (${confidence})` });
-          continue;
-        }
-
-        const targetVol = parsed.volume
-          ? indexData.volumes.find((v) => v.volume === String(parsed.volume)) || indexData.volumes[0]
-          : indexData.volumes[0];
-        const firstCh = targetVol.chapters[0];
-        const pageUrls =
-          includePages && firstCh && !firstCh.externalUrl ? await fetchChapterPageUrls(firstCh.id) : [];
-
-        const result = {
-          status: 'available',
-          source: 'mangadex',
-          format: 'manga',
-          query: parsed,
+  // 2. Inspect top plausible candidates strictly for self-hosted MangaDex English chapters (no external redirects, no non-MangaDex fallback)
+  for (const cand of plausible.slice(0, 6)) {
+    try {
+      const indexData = await fetchVolumesIndex(cand.manga.id, null, cand.manga);
+      if (!matchedSeriesMeta && (cand.exact || cand.titleScore >= 0.85)) {
+        matchedSeriesMeta = {
           identifier: cand.manga.id,
-          chapterId: firstCh?.id || null,
           title: cand.displayTitle,
           author: indexData.author || author || null,
-          chapterNumber: targetVol.chapterRange.replace(/^Ch\.\s*/i, ''),
-          volumeNumber: targetVol.volume,
-          chapterTitle: firstCh?.title || null,
-          language: 'eng',
-          pageCount: pageUrls.length || firstCh?.pages || targetVol.totalPages,
-          pages: pageUrls,
-          volumes: indexData.volumes,
-          totalVolumes: indexData.totalVolumes,
-          totalChapters: indexData.totalChapters,
-          totalSeriesPages: indexData.totalPages,
-          coverUrl: indexData.coverUrl,
+          coverUrl: indexData.coverUrl || null,
           description: indexData.description || '',
           seriesStatus: indexData.seriesStatus || 'Ongoing',
           year: indexData.year || null,
           genres: indexData.genres || [],
-          verification: {
-            method: 'manga-detector',
-            approved: true,
-            correctBook: true,
-            correctLanguage: true,
-            pageCountOk: true,
-            confidence,
-            reason: `${cand.exact ? 'exact series match' : `title match ${Math.round(cand.titleScore * 100)}%`} · ${indexData.totalVolumes} Volume${indexData.totalVolumes === 1 ? '' : 's'} (${indexData.totalChapters} English chapters) on MangaDex`,
-          },
-          candidatesFound: candidates.length,
-          rejected: rejected.slice(0, 10),
-          tookMs: Date.now() - started,
         };
-
-        cache.set(cacheKey, { data: result, expiry: Date.now() + CACHE_TTL_MS });
-        return result;
-      } catch (err) {
-        if (allowExtPass) {
-          rejected.push({ identifier: cand.manga.id, reason: `inspection error: ${err.message}` });
-        }
       }
-    }
-  }
 
-  // 3. Fallback: check Internet Archive for a full comic / manga volume PDF (with allowComic: true)
-  try {
-    const iaResult = await archiveBookFinder.findBook({
-      title: parsed.seriesTitle,
-      author: resolvedAuthor,
-      olid,
-      lang: 'eng',
-      allowComic: true,
-    });
-    if (iaResult.status === 'available' && iaResult.pdf?.url) {
+      if (!indexData.volumes.length || indexData.totalPages < MIN_MANGA_PAGES) {
+        rejected.push({ identifier: cand.manga.id, reason: `no hosted English chapters on MangaDex ("${cand.displayTitle}")` });
+        continue;
+      }
+
+      let confidence = 0.35 + cand.titleScore * 0.35;
+      if (cand.exact) confidence += 0.12;
+      if (cand.authorOk === true) confidence += 0.1;
+      if (indexData.totalPages >= 40) confidence += 0.06;
+      confidence = +Math.min(0.98, confidence).toFixed(2);
+
+      if (confidence < MIN_CONFIDENCE) {
+        rejected.push({ identifier: cand.manga.id, reason: `low confidence (${confidence})` });
+        continue;
+      }
+
+      const targetVol = parsed.volume
+        ? indexData.volumes.find((v) => v.volume === String(parsed.volume)) || indexData.volumes[0]
+        : indexData.volumes[0];
+      const firstCh = targetVol.chapters[0];
+      const pageUrls = includePages && firstCh ? await fetchChapterPageUrls(firstCh.id) : [];
+
       const result = {
-        ...iaResult,
-        source: 'internet-archive',
-        format: 'pdf',
+        status: 'available',
+        source: 'mangadex',
+        format: 'manga',
+        query: parsed,
+        identifier: cand.manga.id,
+        chapterId: firstCh?.id || null,
+        title: cand.displayTitle,
+        author: indexData.author || author || null,
+        chapterNumber: targetVol.chapterRange.replace(/^Ch\.\s*/i, ''),
+        volumeNumber: targetVol.volume,
+        chapterTitle: firstCh?.title || null,
+        language: 'eng',
+        pageCount: pageUrls.length || firstCh?.pages || targetVol.totalPages,
+        pages: pageUrls,
+        volumes: indexData.volumes,
+        totalVolumes: indexData.totalVolumes,
+        totalChapters: indexData.totalChapters,
+        totalSeriesPages: indexData.totalPages,
+        coverUrl: indexData.coverUrl,
+        description: indexData.description || '',
+        seriesStatus: indexData.seriesStatus || 'Ongoing',
+        year: indexData.year || null,
+        genres: indexData.genres || [],
+        verification: {
+          method: 'manga-detector',
+          approved: true,
+          correctBook: true,
+          correctLanguage: true,
+          pageCountOk: true,
+          confidence,
+          reason: `${cand.exact ? 'exact series match' : `title match ${Math.round(cand.titleScore * 100)}%`} · ${indexData.totalVolumes} Volume${indexData.totalVolumes === 1 ? '' : 's'} (${indexData.totalChapters} English chapters) on MangaDex`,
+        },
+        candidatesFound: candidates.length,
+        rejected: rejected.slice(0, 10),
         tookMs: Date.now() - started,
       };
+
       cache.set(cacheKey, { data: result, expiry: Date.now() + CACHE_TTL_MS });
       return result;
+    } catch (err) {
+      rejected.push({ identifier: cand.manga.id, reason: `inspection error: ${err.message}` });
     }
-  } catch (err) {
-    console.warn(`[mangaDetector] IA comic fallback failed: ${err.message}`);
   }
 
   const notFound = {
     status: 'not_found',
+    source: matchedSeriesMeta ? 'mangadex' : null,
+    matchedMangaDexSeries: Boolean(matchedSeriesMeta),
+    ...(matchedSeriesMeta || {}),
     query: parsed,
-    message: `No freely readable English chapters or PDF found for "${parsed.seriesTitle}".`,
+    message: `No self-hosted English chapters are currently available on MangaDex for "${matchedSeriesMeta?.title || parsed.seriesTitle}".`,
     candidatesFound: candidates.length,
     rejected: rejected.slice(0, 10),
     tookMs: Date.now() - started,
@@ -938,7 +902,26 @@ async function findManga({ title, author, olid, includePages = false, chapterIds
 // ---------------------------------------------------------------------------
 let catalogCache = null;
 
-async function getMangaCatalog(limit = 8) {
+async function fetchMangaDexRatingsMap(ids = []) {
+  const uniqueIds = [...new Set((ids || []).filter(Boolean))].slice(0, 80);
+  const out = new Map();
+  if (!uniqueIds.length) return out;
+  try {
+    const qs = uniqueIds.map((id) => `manga[]=${encodeURIComponent(id)}`).join('&');
+    const data = await getJson(`${MANGADEX}/statistics/manga?${qs}`, 6_000);
+    for (const [id, st] of Object.entries(data?.statistics || {})) {
+      const bayesian = Number(st?.rating?.bayesian || st?.rating?.average || 0);
+      if (bayesian > 0) {
+        out.set(id, +Math.min(5, bayesian / 2).toFixed(1));
+      }
+    }
+  } catch {
+    // Non-fatal: omit rating if stats call fails
+  }
+  return out;
+}
+
+async function getMangaCatalog(limit = 18) {
   if (catalogCache && Date.now() < catalogCache.expiry) {
     return catalogCache.data.slice(0, limit);
   }
@@ -947,45 +930,55 @@ async function getMangaCatalog(limit = 8) {
   const data = await getJson(url);
   const rawList = data?.data || [];
 
+  // Fetch MangaDex statistics simultaneously in parallel with volume index checks (0ms extra delay)
+  const ratingsPromise = fetchMangaDexRatingsMap(rawList.map((m) => m?.id));
+
   // Build and verify the full Volume + Chapter index for each candidate so the catalog
   // ONLY contains manga with complete multi-volume English runs starting from Vol. 1 / Ch. 1,
   // and clicking any manga card opens its Volumes & Chapters list in 0ms from cache.
-  const checked = await Promise.allSettled(
-    rawList.map(async (m) => {
-      const coverFile = (m.relationships || []).find((r) => r.type === 'cover_art')?.attributes?.fileName;
-      const author = (m.relationships || []).find((r) => r.type === 'author')?.attributes?.name || 'Unknown Author';
-      const title = getDisplayTitle(m);
-      const coverUrl = coverFile ? `https://uploads.mangadex.org/covers/${m.id}/${coverFile}.256.jpg` : null;
+  const [checked, ratingsMap] = await Promise.all([
+    Promise.allSettled(
+      rawList.map(async (m) => {
+        const coverFile = (m.relationships || []).find((r) => r.type === 'cover_art')?.attributes?.fileName;
+        const author = (m.relationships || []).find((r) => r.type === 'author')?.attributes?.name || 'Unknown Author';
+        const title = getDisplayTitle(m);
+        const coverUrl = coverFile ? `https://uploads.mangadex.org/covers/${m.id}/${coverFile}.256.jpg` : null;
 
-      const idx = await fetchVolumesIndex(m.id, coverUrl, m);
-      const firstChNum = parseFloat(idx.volumes?.[0]?.chapters?.[0]?.chapter);
-      // Require at least 2 volumes, >= 15 hosted English chapters, and starting from Ch. 0 or Ch. 1
-      if (
-        !idx.volumes ||
-        idx.totalVolumes < 2 ||
-        idx.totalChapters < 15 ||
-        !Number.isFinite(firstChNum) ||
-        firstChNum > 1.5
-      ) {
-        return null;
-      }
+        const idx = await fetchVolumesIndex(m.id, coverUrl, m);
+        const firstChNum = parseFloat(idx.volumes?.[0]?.chapters?.[0]?.chapter);
+        // Require at least 2 volumes, >= 15 hosted English chapters, and starting from Ch. 0 or Ch. 1
+        if (
+          !idx.volumes ||
+          idx.totalVolumes < 2 ||
+          idx.totalChapters < 15 ||
+          !Number.isFinite(firstChNum) ||
+          firstChNum > 1.5
+        ) {
+          return null;
+        }
 
-      return {
-        title,
-        author,
-        coverUrl: coverUrl || idx.coverUrl,
-        firstPublishYear: m.attributes?.year || null,
-        olid: m.id,
-        isManga: true,
-        totalVolumes: idx.totalVolumes,
-        totalChapters: idx.totalChapters,
-      };
-    })
-  );
+        return {
+          title,
+          author,
+          coverUrl: coverUrl || idx.coverUrl,
+          firstPublishYear: m.attributes?.year || null,
+          olid: m.id,
+          isManga: true,
+          totalVolumes: idx.totalVolumes,
+          totalChapters: idx.totalChapters,
+        };
+      })
+    ),
+    ratingsPromise,
+  ]);
 
   const verified = checked
     .map((r) => (r.status === 'fulfilled' ? r.value : null))
-    .filter(Boolean);
+    .filter(Boolean)
+    .map((item) => ({
+      ...item,
+      rating: ratingsMap.get(item.olid) || null,
+    }));
 
   if (verified.length) {
     catalogCache = { data: verified, expiry: Date.now() + CACHE_TTL_MS };
@@ -1055,50 +1048,232 @@ async function searchManga(query, limit = 12) {
 
   if (!scored.length) return [];
 
-  const verifiedChecks = await Promise.allSettled(
-    scored.map(async (c) => {
-      const m = c.manga;
-      const coverFile = (m.relationships || []).find((r) => r.type === 'cover_art')?.attributes?.fileName;
-      const author =
-        (m.relationships || []).find((r) => r.type === 'author' || r.type === 'artist')?.attributes?.name ||
-        'Unknown Author';
-      const coverUrl = coverFile ? `https://uploads.mangadex.org/covers/${m.id}/${coverFile}.256.jpg` : null;
+  const ratingsPromise = fetchMangaDexRatingsMap(scored.map((c) => c.manga?.id));
 
-      const idx = await fetchVolumesIndex(m.id, coverUrl, m, { allowExternal: true });
-      if (!idx.volumes || idx.volumes.length === 0) {
-        return null;
-      }
+  const [verifiedChecks, ratingsMap] = await Promise.all([
+    Promise.allSettled(
+      scored.map(async (c) => {
+        const m = c.manga;
+        const coverFile = (m.relationships || []).find((r) => r.type === 'cover_art')?.attributes?.fileName;
+        const author =
+          (m.relationships || []).find((r) => r.type === 'author' || r.type === 'artist')?.attributes?.name ||
+          'Unknown Author';
+        const coverUrl = coverFile ? `https://uploads.mangadex.org/covers/${m.id}/${coverFile}.256.jpg` : null;
 
-      return {
-        title: c.displayTitle,
-        author: idx.author || author,
-        coverUrl: coverUrl || idx.coverUrl,
-        firstPublishYear: m.attributes?.year || idx.year || null,
-        olid: m.id,
-        isManga: true,
-        source: 'mangadex',
-        totalVolumes: idx.totalVolumes,
-        totalChapters: idx.totalChapters,
-        altCompacts: c.allTitlesCompact,
-        _matchScore: c.score + (idx.hasHostedPages ? 12 : 0),
-        _exact: c.exact,
-      };
-    })
-  );
+        const idx = await fetchVolumesIndex(m.id, coverUrl, m);
+        const hasHostedChapters = Boolean(idx.volumes && idx.volumes.length > 0);
+        // Keep MangaDex series with hosted chapters, plus exact/high-confidence canonical MangaDex series
+        // so searching a MangaDex series always routes through MangaDex instead of falling back to OpenLibrary.
+        if (!hasHostedChapters && !c.exact && c.titleScore < 0.85) {
+          return null;
+        }
 
-  // Deduplicate editions of the same series if a hosted edition + external edition both matched, preferring the higher score
-  const validList = verifiedChecks
+        const cleanBaseCompact = normCompact(
+          String(c.displayTitle || '').replace(/\s*\((?:official|digital|fan)\s+colored[^)]*\)/gi, '')
+        );
+
+        return {
+          title: c.displayTitle,
+          author: idx.author || author,
+          coverUrl: coverUrl || idx.coverUrl,
+          firstPublishYear: m.attributes?.year || idx.year || null,
+          olid: m.id,
+          isManga: true,
+          source: 'mangadex',
+          totalVolumes: idx.totalVolumes || 0,
+          totalChapters: idx.totalChapters || 0,
+          altCompacts: c.allTitlesCompact,
+          _baseCompact: cleanBaseCompact,
+          _matchScore: c.score + (hasHostedChapters ? 20 : 0),
+          _exact: c.exact,
+        };
+      })
+    ),
+    ratingsPromise,
+  ]);
+
+  // Deduplicate editions of the same series (e.g. Official Colored + B&W), preferring the edition with hosted chapters
+  const sortedValid = verifiedChecks
     .map((r) => (r.status === 'fulfilled' ? r.value : null))
     .filter(Boolean)
     .sort((a, b) => b._matchScore - a._matchScore);
 
+  const seenSeries = new Set();
+  const validList = [];
+  for (const item of sortedValid) {
+    const key = item._baseCompact || item.olid;
+    if (seenSeries.has(key)) continue;
+    seenSeries.add(key);
+    const { _baseCompact, ...cleanItem } = item;
+    validList.push({
+      ...cleanItem,
+      rating: ratingsMap.get(item.olid) || null,
+    });
+  }
+
   return validList.slice(0, limit);
+}
+
+// ---------------------------------------------------------------------------
+// Step 8 — Personalized Manga-to-Manga Recommendations (100% hosted on MangaDex)
+// ---------------------------------------------------------------------------
+const mangaRecCache = new Map();
+const IGNORED_TAG_NAMES_RE = /\b(oneshot|one-shot|4-koma|doujinshi|web comic|long strip|full color|official colored|anthology|adaptation|award winning|self-published|fan colored)\b/i;
+
+async function getMangaRecommendations({
+  seedTitle = '',
+  seedOlid = '',
+  excludeTitles = [],
+  limit = 4,
+} = {}) {
+  const cleanSeed = String(seedTitle || '').trim();
+  const cleanOlid = String(seedOlid || '').trim();
+  const excludeSet = new Set(
+    [cleanSeed, ...(Array.isArray(excludeTitles) ? excludeTitles : [])]
+      .map((t) => normCompact(t))
+      .filter(Boolean)
+  );
+
+  const cacheKey = `${cleanOlid || normCompact(cleanSeed)}::${[...excludeSet].sort().join('|')}::${limit}`;
+  const cached = mangaRecCache.get(cacheKey);
+  if (cached && Date.now() < cached.expiry) {
+    return cached.data;
+  }
+
+  // 1. Resolve the seed manga on MangaDex to inspect its real genre/theme tags
+  let seedManga = null;
+  try {
+    if (cleanOlid && UUID_RE.test(cleanOlid)) {
+      const res = await getJson(`${MANGADEX}/manga/${cleanOlid}?includes[]=author&includes[]=artist`);
+      seedManga = res?.data || null;
+    }
+    if (!seedManga && cleanSeed) {
+      const res = await getJson(
+        `${MANGADEX}/manga?title=${encodeURIComponent(cleanSeed)}&limit=5&order[relevance]=desc&contentRating[]=safe&contentRating[]=suggestive&contentRating[]=erotica`
+      );
+      seedManga = res?.data?.[0] || null;
+    }
+  } catch (err) {
+    console.warn('Manga recommendation seed lookup warning:', err.message);
+  }
+
+  const seedId = seedManga?.id || (UUID_RE.test(cleanOlid) ? cleanOlid : null);
+  const rawTags = seedManga?.attributes?.tags || [];
+  const genreTags = rawTags.filter(
+    (t) => t?.attributes?.group === 'genre' && !IGNORED_TAG_NAMES_RE.test(t?.attributes?.name?.en || '')
+  );
+  const themeTags = rawTags.filter(
+    (t) => t?.attributes?.group === 'theme' && !IGNORED_TAG_NAMES_RE.test(t?.attributes?.name?.en || '')
+  );
+
+  const pickedTags = [...genreTags.slice(0, 2), ...themeTags.slice(0, 1)].slice(0, 2);
+  const primaryGenreName = genreTags[0]?.attributes?.name?.en || themeTags[0]?.attributes?.name?.en || 'Manga';
+  const baseParams =
+    'availableTranslatedLanguage[]=en&hasAvailableChapters=true&contentRating[]=safe&contentRating[]=suggestive&includes[]=author&includes[]=artist&includes[]=cover_art';
+
+  // 2. Query MangaDex for similar manga with matching tags (strict AND first, then primary genre fallback)
+  const queryUrls = [];
+  if (pickedTags.length >= 2) {
+    const tagQs = pickedTags.map((t) => `includedTags[]=${encodeURIComponent(t.id)}`).join('&');
+    queryUrls.push(`${MANGADEX}/manga?${tagQs}&includedTagsMode=AND&order[followedCount]=desc&limit=20&${baseParams}`);
+  }
+  if (pickedTags.length >= 1) {
+    queryUrls.push(
+      `${MANGADEX}/manga?includedTags[]=${encodeURIComponent(pickedTags[0].id)}&order[followedCount]=desc&limit=20&${baseParams}`
+    );
+  }
+  if (!queryUrls.length) {
+    queryUrls.push(`${MANGADEX}/manga?order[followedCount]=desc&limit=20&${baseParams}`);
+  }
+
+  const queryResults = await Promise.allSettled(queryUrls.map((u) => getJson(u)));
+  const candidates = [];
+  const seenIds = new Set(seedId ? [seedId] : []);
+
+  for (const r of queryResults) {
+    if (r.status !== 'fulfilled') continue;
+    for (const m of r.value?.data || []) {
+      if (!m?.id || seenIds.has(m.id)) continue;
+      const title = getDisplayTitle(m);
+      const compact = normCompact(title);
+      if (!compact || excludeSet.has(compact)) continue;
+      if (SPINOFF_OR_DOUJIN_RE.test(title)) continue;
+      const isOneshot = (m.attributes?.tags || []).some((t) => /oneshot|doujinshi/i.test(t?.attributes?.name?.en || ''));
+      if (isOneshot) continue;
+      seenIds.add(m.id);
+      candidates.push(m);
+    }
+  }
+
+  // 3. Verify LIVE hosted English chapters on MangaDex (skipping external-only dead links)
+  const verified = [];
+  let cursor = 0;
+  while (cursor < candidates.length && verified.length < limit) {
+    const batch = candidates.slice(cursor, cursor + 6);
+    cursor += batch.length;
+    const checks = await Promise.allSettled(
+      batch.map(async (m) => {
+        const title = getDisplayTitle(m);
+        const author =
+          (m.relationships || []).find((r) => r.type === 'author' || r.type === 'artist')?.attributes?.name ||
+          'Unknown Author';
+        const coverFile = (m.relationships || []).find((r) => r.type === 'cover_art')?.attributes?.fileName;
+        const coverUrl = coverFile ? `https://uploads.mangadex.org/covers/${m.id}/${coverFile}.256.jpg` : null;
+
+        const idx = await fetchVolumesIndex(m.id, coverUrl, m);
+        if (!idx.volumes || idx.volumes.length === 0 || idx.totalChapters < 3) {
+          return null;
+        }
+        return {
+          olid: m.id,
+          title,
+          author: idx.author || author,
+          firstPublishYear: m.attributes?.year || idx.year || null,
+          genre: primaryGenreName,
+          coverUrl: coverUrl || idx.coverUrl,
+          isManga: true,
+          source: 'mangadex',
+          totalVolumes: idx.totalVolumes || 0,
+          totalChapters: idx.totalChapters || 0,
+        };
+      })
+    );
+    for (const r of checks) {
+      if (r.status === 'fulfilled' && r.value && verified.length < limit) {
+        verified.push(r.value);
+      }
+    }
+  }
+
+  // 4. Attach real MangaDex ratings in one batch request
+  const ratingsMap = await fetchMangaDexRatingsMap(verified.map((b) => b.olid));
+  const booksWithRatings = verified.map((b) => ({
+    ...b,
+    rating: ratingsMap.get(b.olid) || 4.3,
+  }));
+
+  const payload = {
+    seedTitle: cleanSeed || null,
+    isManga: true,
+    genre: primaryGenreName,
+    exploreGenre: 'Manga',
+    books: booksWithRatings,
+  };
+
+  if (booksWithRatings.length > 0) {
+    mangaRecCache.set(cacheKey, {
+      data: payload,
+      expiry: Date.now() + 60 * 60 * 1000,
+    });
+  }
+  return payload;
 }
 
 module.exports = {
   findManga,
   getMangaCatalog,
   searchManga,
+  getMangaRecommendations,
   getMangaChapterPages,
   fetchVolumesIndex,
   parseMangaQuery,

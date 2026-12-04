@@ -20,7 +20,10 @@
  * "restricted" so the UI can send the user to the official IA borrow flow.
  * ---------------------------------------------------------------------------
  */
+const dns = require('dns');
+dns.setDefaultResultOrder?.('ipv4first');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const detector = require('./bookDetector');
 
@@ -32,9 +35,9 @@ const {
 const IA = 'https://archive.org';
 const OL = 'https://openlibrary.org';
 const TIMEOUT_MS = 8_000;
-const OL_TIMEOUT_MS = 3_500;
-const IA_SEARCH_TIMEOUT_MS = 5_500;
-const IA_META_TIMEOUT_MS = 4_500;
+const OL_TIMEOUT_MS = 4_500;
+const IA_SEARCH_TIMEOUT_MS = 9_000;
+const IA_META_TIMEOUT_MS = 6_500;
 const TEXT_SAMPLE_TIMEOUT_MS = 3_500;
 const HEAD_TIMEOUT_MS = 4_000;
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours (in-memory fallback / not_found)
@@ -43,8 +46,13 @@ const MAX_CANDIDATES_TO_INSPECT = 6;
 const TEXT_SAMPLE_BYTES = 12_000;
 const RESTRICTED_COLLECTIONS = new Set(['inlibrary', 'printdisabled', 'lendinglibrary']);
 const USER_AGENT = 'FolioBookExplorer/1.0 (book detection service)';
+const IS_SERVERLESS = Boolean(
+  process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.VERCEL
+);
 // Use .cache extension so nodemon (which watches .js/.json by default) never restarts on cache writes
-const VERIFIED_CACHE_FILE = path.join(__dirname, '../../data/verified-books.cache');
+const VERIFIED_CACHE_FILE = IS_SERVERLESS
+  ? path.join(os.tmpdir(), 'folio-data', 'verified-books.cache')
+  : path.join(__dirname, '../../data/verified-books.cache');
 
 // ---------------------------------------------------------------------------
 // HTTP helpers
@@ -292,13 +300,66 @@ async function isDownloadable(url) {
 const cache = new Map();
 const inFlight = new Map();
 
+let activeShelfMonth = null;
+const activeShelfCacheKeys = new Set();
+
+/**
+ * Registers direct URLs ONLY for the active calendar month's displayed shelf books.
+ * When the month rolls over (`monthKey !== activeShelfMonth`), all previous month's
+ * shelf URLs are immediately deleted from cache before storing the new month's URLs.
+ */
+function syncMonthlyShelfUrls(monthKey, resolvedBooks, monthEndTimestamp) {
+  if (activeShelfMonth && activeShelfMonth !== monthKey) {
+    for (const oldKey of activeShelfCacheKeys) {
+      cache.delete(oldKey);
+    }
+    activeShelfCacheKeys.clear();
+  }
+  activeShelfMonth = monthKey;
+
+  for (const b of resolvedBooks || []) {
+    if (!b?.title || !b?.pdfUrl) continue;
+    const payload = {
+      status: 'available',
+      format: 'pdf',
+      source: 'archive',
+      identifier: b.iaId || b.olid,
+      title: b.title,
+      creator: b.author || null,
+      year: b.firstPublishYear || null,
+      language: 'eng',
+      pageCount: b.pageCount || null,
+      pdf: {
+        name: decodeURIComponent(b.pdfUrl.split('/').pop() || 'book.pdf'),
+        format: 'Text PDF',
+        url: b.pdfUrl,
+      },
+      verification: {
+        approved: true,
+        confidence: 0.96,
+        reason: `Verified English edition on Internet Archive (${b.iaId || 'archive.org'})`,
+      },
+    };
+    const keys = [
+      JSON.stringify([normText(b.title), normText(b.author), b.olid || '', 'eng', false]),
+      JSON.stringify([normText(b.title), normText(b.author), '', 'eng', false]),
+      JSON.stringify([normText(b.title), '', b.olid || '', 'eng', false]),
+      JSON.stringify([normText(b.title), '', '', 'eng', false]),
+    ];
+    for (const k of keys) {
+      cache.set(k, { data: payload, expiry: monthEndTimestamp, monthlyShelf: monthKey });
+      activeShelfCacheKeys.add(k);
+    }
+  }
+}
+
 (function loadPersistentCache() {
   try {
     if (fs.existsSync(VERIFIED_CACHE_FILE)) {
       const raw = JSON.parse(fs.readFileSync(VERIFIED_CACHE_FILE, 'utf8'));
       const now = Date.now();
       for (const [key, entry] of Object.entries(raw || {})) {
-        if (entry && entry.expiry > now && entry.data?.status === 'available') {
+        if (entry && entry.expiry > now && entry.data?.status === 'available' && !entry.monthlyShelf) {
           cache.set(key, entry);
         }
       }
@@ -444,8 +505,35 @@ async function findBook({ title, author, olid, lang = 'eng', allowComic = false 
   }
 }
 
+async function resolveIaItemLive(iaId) {
+  if (!iaId) return null;
+  try {
+    const meta = await getJson(`${IA}/metadata/${encodeURIComponent(iaId)}`, IA_META_TIMEOUT_MS);
+    if (meta.is_dark || !Array.isArray(meta.files)) return null;
+    const m = meta.metadata || {};
+    if (isRestricted(m)) return null;
+    const pdf = pickPdf(meta.files);
+    if (!pdf) return null;
+    const pageCount = Number(m.imagecount) || null;
+    return {
+      iaId,
+      pdfUrl: `${IA}/download/${encodeURIComponent(iaId)}/${encodeURIComponent(pdf.name)}`,
+      pageCount,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function getActiveMonthlyUrlCount() {
+  return { month: activeShelfMonth, keyCount: activeShelfCacheKeys.size };
+}
+
 module.exports = {
   findBook,
+  resolveIaItemLive,
+  syncMonthlyShelfUrls,
+  getActiveMonthlyUrlCount,
   // re-exported for testing / reuse (logic lives in bookDetector.js)
   detectLanguage: detector.detectLanguage,
   titleSimilarity: detector.titleSimilarity,

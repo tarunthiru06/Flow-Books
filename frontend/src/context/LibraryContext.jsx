@@ -1,8 +1,11 @@
-import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
-import { useAuth } from './AuthContext';
+import React, { createContext, useContext, useState, useEffect } from 'react';
+import {
+  evictCachedAvailability,
+  getCachedAvailability,
+  warmBookPdf,
+} from '../services/api';
 
-const AUTH_LIBRARY_URL = 'http://localhost:5000/api/auth/library';
-const GUEST_STORAGE_KEY = 'folio_guest_library_v1';
+const STORAGE_KEY = 'folio_guest_library_v1';
 
 const LibraryContext = createContext();
 
@@ -24,33 +27,65 @@ export function getLocalDateKey(ts = Date.now()) {
   return `${yyyy}-${mm}-${dd}`;
 }
 
-function emptyState(ownerId) {
+/**
+ * Removes all temporary direct reading URLs when a book is completed
+ * or moved out of "Currently Reading".
+ */
+function stripTemporaryUrls(book) {
+  if (!book || typeof book !== 'object') return book;
+  const {
+    directPdfUrl,
+    directTextUrl,
+    directReadUrl,
+    directChapterId,
+    directVolume,
+    directChapterNum,
+    pdfUrl,
+    textUrl,
+    iaId,
+    readFormat,
+    tempUrlStoredAt,
+    ...cleanBook
+  } = book;
+  return cleanBook;
+}
+
+function emptyState() {
   return {
-    ownerId,
     dirty: false,
     savedBooks: [],
     readingBooks: [],
     completedBooks: [],
     bookPositions: {},
+    tempReadingUrls: {},
     readingActivity: {},
     chapterProgress: {},
     bookmarkedChapters: [],
   };
 }
 
-function readLocalSnapshot(storageKey, ownerId) {
+function readLocalSnapshot() {
   try {
-    const raw = window.localStorage.getItem(storageKey);
-    if (!raw) return emptyState(ownerId);
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return emptyState();
     const parsed = JSON.parse(raw);
     return {
-      ownerId,
       dirty: false,
-      savedBooks: Array.isArray(parsed.savedBooks) ? parsed.savedBooks : [],
+      savedBooks: Array.isArray(parsed.savedBooks)
+        ? parsed.savedBooks.map(stripTemporaryUrls)
+        : [],
       readingBooks: Array.isArray(parsed.readingBooks) ? parsed.readingBooks : [],
-      completedBooks: Array.isArray(parsed.completedBooks) ? parsed.completedBooks : [],
+      completedBooks: Array.isArray(parsed.completedBooks)
+        ? parsed.completedBooks.map(stripTemporaryUrls)
+        : [],
       bookPositions:
-        parsed.bookPositions && typeof parsed.bookPositions === 'object' ? parsed.bookPositions : {},
+        parsed.bookPositions && typeof parsed.bookPositions === 'object'
+          ? parsed.bookPositions
+          : {},
+      tempReadingUrls:
+        parsed.tempReadingUrls && typeof parsed.tempReadingUrls === 'object'
+          ? parsed.tempReadingUrls
+          : {},
       readingActivity:
         parsed.readingActivity && typeof parsed.readingActivity === 'object'
           ? parsed.readingActivity
@@ -64,127 +99,139 @@ function readLocalSnapshot(storageKey, ownerId) {
         : [],
     };
   } catch {
-    return emptyState(ownerId);
+    return emptyState();
   }
 }
 
 export function LibraryProvider({ children }) {
-  const auth = useAuth();
-  const user = auth?.user || null;
-  const token = auth?.token || null;
-  const serverLibraryBundle = auth?.serverLibraryBundle || null;
+  const [libState, setLibState] = useState(() => readLocalSnapshot());
 
-  const currentOwnerId = user?.id ? `google:${user.id}` : 'guest';
-
-  const [libState, setLibState] = useState(() => {
-    if (user?.id) {
-      return readLocalSnapshot(`folio_user_lib_${user.id}`, `google:${user.id}`);
-    }
-    return readLocalSnapshot(GUEST_STORAGE_KEY, 'guest');
-  });
-
-  const syncTimerRef = useRef(null);
-
-  // Switch active library cleanly when signing in, switching Gmail accounts, or signing out
-  useEffect(() => {
-    if (!user?.id) {
-      setLibState((prev) =>
-        prev.ownerId === 'guest' ? prev : readLocalSnapshot(GUEST_STORAGE_KEY, 'guest')
-      );
-      return;
-    }
-
-    const expectedOwner = `google:${user.id}`;
-    // Hydrate from verified backend Gmail bundle whenever it arrives for this user
-    if (serverLibraryBundle && serverLibraryBundle.userId === user.id && serverLibraryBundle.library) {
-      const srv = serverLibraryBundle.library;
-      const hydrated = {
-        ownerId: expectedOwner,
-        dirty: false,
-        savedBooks: Array.isArray(srv.savedBooks) ? srv.savedBooks : [],
-        readingBooks: Array.isArray(srv.readingBooks) ? srv.readingBooks : [],
-        completedBooks: Array.isArray(srv.completedBooks) ? srv.completedBooks : [],
-        bookPositions:
-          srv.bookPositions && typeof srv.bookPositions === 'object' ? srv.bookPositions : {},
-        readingActivity:
-          srv.readingActivity && typeof srv.readingActivity === 'object' ? srv.readingActivity : {},
-        chapterProgress:
-          srv.chapterProgress && typeof srv.chapterProgress === 'object' ? srv.chapterProgress : {},
-        bookmarkedChapters: Array.isArray(srv.bookmarkedChapters) ? srv.bookmarkedChapters : [],
-      };
-      setLibState(hydrated);
-      try {
-        window.localStorage.setItem(`folio_user_lib_${user.id}`, JSON.stringify(hydrated));
-      } catch {}
-    } else if (libState.ownerId !== expectedOwner) {
-      setLibState(readLocalSnapshot(`folio_user_lib_${user.id}`, expectedOwner));
-    }
-  }, [user?.id, serverLibraryBundle]);
-
-  // Persist changes locally + sync to backend for the active Gmail user ONLY when dirty === true
+  // Persist changes locally whenever dirty === true
   useEffect(() => {
     if (!libState.dirty) return;
-    if (libState.ownerId !== currentOwnerId) return;
 
     const payload = {
       savedBooks: libState.savedBooks,
       readingBooks: libState.readingBooks,
       completedBooks: libState.completedBooks,
       bookPositions: libState.bookPositions,
+      tempReadingUrls: libState.tempReadingUrls,
       readingActivity: libState.readingActivity,
       chapterProgress: libState.chapterProgress,
       bookmarkedChapters: libState.bookmarkedChapters,
     };
 
     try {
-      const localKey = user?.id ? `folio_user_lib_${user.id}` : GUEST_STORAGE_KEY;
-      window.localStorage.setItem(localKey, JSON.stringify(payload));
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
     } catch (err) {
       console.error('Error writing local library cache:', err);
     }
+  }, [libState]);
 
-    if (user?.id && token) {
-      if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
-      const activeToken = token;
-      syncTimerRef.current = setTimeout(() => {
-        fetch(AUTH_LIBRARY_URL, {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${activeToken}`,
-          },
-          body: JSON.stringify({ library: payload }),
-        }).catch((err) => {
-          console.error('[LibrarySync] Failed syncing to Gmail account:', err);
-        });
-      }, 250);
+  // Pre-warm the top Currently Reading book's temporary direct PDF URL for instant resume
+  useEffect(() => {
+    const topActive = libState.readingBooks?.[0];
+    const directPdf = topActive?.directPdfUrl;
+    if (directPdf) {
+      warmBookPdf(directPdf);
     }
-
-    return () => {
-      if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
-    };
-  }, [libState, currentOwnerId, user?.id, token]);
+  }, [libState.readingBooks?.[0]?.directPdfUrl]);
 
   const {
     savedBooks,
     readingBooks,
     completedBooks,
     bookPositions,
+    tempReadingUrls,
     readingActivity,
     chapterProgress,
     bookmarkedChapters,
   } = libState;
 
+  const getTemporaryReadingUrl = (bookId, bookTitle) => {
+    const posKey = makeBookKey(bookId, bookTitle);
+    const titleKey = makeBookKey(null, bookTitle);
+    const fromMap = tempReadingUrls[posKey] || tempReadingUrls[titleKey];
+    if (fromMap && (fromMap.directPdfUrl || fromMap.directTextUrl || fromMap.directChapterId)) {
+      return fromMap;
+    }
+    const readingMatch = readingBooks.find(
+      (b) =>
+        (b.olid && bookId && b.olid === bookId) ||
+        (b.title && bookTitle && b.title.toLowerCase() === bookTitle.toLowerCase())
+    );
+    if (
+      readingMatch &&
+      (readingMatch.directPdfUrl || readingMatch.directTextUrl || readingMatch.directChapterId)
+    ) {
+      return {
+        directPdfUrl: readingMatch.directPdfUrl || null,
+        directTextUrl: readingMatch.directTextUrl || null,
+        iaId: readingMatch.iaId || null,
+        readFormat: readingMatch.readFormat || (readingMatch.directTextUrl ? 'text' : 'pdf'),
+        pageCount: readingMatch.totalPages || readingMatch.pages || null,
+        directChapterId: readingMatch.directChapterId || null,
+        directVolume: readingMatch.directVolume || null,
+        directChapterNum: readingMatch.directChapterNum || null,
+      };
+    }
+    return null;
+  };
+
+  const saveTemporaryReadingUrl = (book, urlData = {}) => {
+    if (!book) return;
+    const directPdfUrl = urlData.directPdfUrl || urlData.pdfUrl || book.directPdfUrl || null;
+    const directTextUrl = urlData.directTextUrl || urlData.textUrl || book.directTextUrl || null;
+    if (!directPdfUrl && !directTextUrl) return;
+
+    setLibState((prev) => {
+      const matchFn = (b) =>
+        (b.olid && book.olid && b.olid === book.olid) ||
+        (b.title && book.title && b.title.toLowerCase() === book.title.toLowerCase());
+
+      // Only store temporary URLs if the book is NOT completed
+      const isCompleted = prev.completedBooks.some(matchFn);
+      if (isCompleted) return prev;
+
+      const posKey = makeBookKey(book.olid, book.title);
+      const titleKey = makeBookKey(null, book.title);
+      const entry = {
+        directPdfUrl,
+        directTextUrl,
+        iaId: urlData.iaId || book.iaId || null,
+        readFormat: urlData.readFormat || (directTextUrl ? 'text' : 'pdf'),
+        pageCount: urlData.pageCount || book.totalPages || book.pages || null,
+        tempUrlStoredAt: Date.now(),
+      };
+
+      const nextReading = prev.readingBooks.map((b) =>
+        matchFn(b) ? { ...b, ...entry } : b
+      );
+
+      return {
+        ...prev,
+        dirty: true,
+        readingBooks: nextReading,
+        tempReadingUrls: {
+          ...prev.tempReadingUrls,
+          [posKey]: entry,
+          [titleKey]: entry,
+        },
+      };
+    });
+  };
+
   const saveBook = (book) => {
+    const clean = stripTemporaryUrls(book);
     setLibState((prev) => {
       const exists = prev.savedBooks.find(
-        (b) => (b.olid && book.olid && b.olid === book.olid) || b.title === book.title
+        (b) => (b.olid && clean.olid && b.olid === clean.olid) || b.title === clean.title
       );
       if (exists) return prev;
       return {
         ...prev,
         dirty: true,
-        savedBooks: [{ ...book, addedAt: Date.now() }, ...prev.savedBooks],
+        savedBooks: [{ ...clean, addedAt: Date.now() }, ...prev.savedBooks],
       };
     });
   };
@@ -247,8 +294,8 @@ export function LibraryProvider({ children }) {
         Number(readingMatch?.pagesRead) || Number(readingMatch?.currentPage) || 0;
       const pagesRead = Math.max(prevPagesRead, currentNum);
 
-      // Always store exact page position so resuming works even on pages 2–5
       const posKey = makeBookKey(book.olid, book.title);
+      const titleKey = makeBookKey(null, book.title);
       const prevPos = prev.bookPositions[posKey];
       const nextPositions = {
         ...prev.bookPositions,
@@ -259,17 +306,24 @@ export function LibraryProvider({ children }) {
         },
       };
 
-      // Avoid noisy state churn if nothing changed on page 1 initial open
-      if (currentNum <= 1 && !readingMatch && !prevPos && percentage < 100) {
-        return prev;
-      }
+      const prevTemp = prev.tempReadingUrls[posKey] || prev.tempReadingUrls[titleKey] || {};
+      const tempDirectPdf =
+        book.directPdfUrl || book.pdfUrl || readingMatch?.directPdfUrl || prevTemp.directPdfUrl || null;
+      const tempDirectText =
+        book.directTextUrl || book.textUrl || readingMatch?.directTextUrl || prevTemp.directTextUrl || null;
+      const tempDirectCh = book.directChapterId || readingMatch?.directChapterId || prevTemp.directChapterId || null;
+      const tempIaId = book.iaId || readingMatch?.iaId || prevTemp.iaId || null;
+      const tempReadFormat =
+        book.readFormat ||
+        readingMatch?.readFormat ||
+        prevTemp.readFormat ||
+        (tempDirectCh ? 'manga' : tempDirectText ? 'text' : 'pdf');
 
       // Record daily reading activity (pages read today in local calendar time)
       const todayKey = getLocalDateKey();
       const prevRecordedPage = Number(prevPos?.currentPage) || 1;
       let newlyReadToday = 0;
       if (currentNum > prevRecordedPage) {
-        // Cap single jump delta at 20 pages so jumping to p.200 counts sensibly without inflating
         newlyReadToday = Math.min(currentNum - prevRecordedPage, 20);
       } else if (!prevPos && currentNum >= 2) {
         newlyReadToday = Math.min(currentNum, 20);
@@ -282,16 +336,6 @@ export function LibraryProvider({ children }) {
             }
           : prev.readingActivity;
 
-      // Only add to readingBooks shelf once user moves past page 1 (Sidebar filters > 5 pages)
-      if (pagesRead <= 1 && percentage < 100 && !readingMatch) {
-        return {
-          ...prev,
-          dirty: true,
-          bookPositions: nextPositions,
-          readingActivity: nextActivity,
-        };
-      }
-
       const olCover =
         book.olid && /^OL\d+M$/i.test(book.olid)
           ? `https://covers.openlibrary.org/b/olid/${book.olid}-L.jpg`
@@ -300,9 +344,95 @@ export function LibraryProvider({ children }) {
       const existingCompleted = prev.completedBooks.find(matchFn);
       const now = Date.now();
 
+      // If COMPLETED (100%), remove the temporary direct URL immediately!
+      if (percentage >= 100) {
+        const nextTempUrls = { ...prev.tempReadingUrls };
+        delete nextTempUrls[posKey];
+        delete nextTempUrls[titleKey];
+        evictCachedAvailability(book.olid, book.title);
+
+        const completedEntry = stripTemporaryUrls({
+          ...(savedMatch || {}),
+          ...book,
+          author:
+            book.author && book.author !== 'Unknown Author'
+              ? book.author
+              : savedMatch?.author || book.author || 'Unknown Author',
+          coverUrl:
+            book.coverUrl ||
+            book.cover ||
+            savedMatch?.coverUrl ||
+            savedMatch?.cover ||
+            olCover ||
+            null,
+          currentPage: currentNum,
+          totalPages: totalNum,
+          pages: totalNum,
+          pagesRead,
+          progress: 100,
+          lastReadAt: now,
+          finishedAt: existingCompleted?.finishedAt || now,
+        });
+
+        const existingIdx = prev.completedBooks.findIndex(matchFn);
+        const nextCompleted =
+          existingIdx >= 0
+            ? prev.completedBooks.map((item, i) =>
+                i === existingIdx ? stripTemporaryUrls({ ...item, ...completedEntry }) : item
+              )
+            : [completedEntry, ...prev.completedBooks];
+
+        return {
+          ...prev,
+          dirty: true,
+          bookPositions: nextPositions,
+          tempReadingUrls: nextTempUrls,
+          readingActivity: nextActivity,
+          completedBooks: nextCompleted,
+          readingBooks: prev.readingBooks.filter((b) => !matchFn(b)),
+        };
+      }
+
+      // Otherwise book is IN PROGRESS: store temporary direct URL for fast access!
+      const tempEntry =
+        tempDirectPdf || tempDirectText || tempDirectCh
+          ? {
+              directPdfUrl: tempDirectPdf,
+              directTextUrl: tempDirectText,
+              directChapterId: tempDirectCh,
+              directVolume: book.directVolume || readingMatch?.directVolume || null,
+              directChapterNum: book.directChapterNum || readingMatch?.directChapterNum || null,
+              iaId: tempIaId,
+              readFormat: tempReadFormat,
+              pageCount: totalNum,
+              tempUrlStoredAt: now,
+            }
+          : null;
+
+      const nextTempUrls = tempEntry
+        ? {
+            ...prev.tempReadingUrls,
+            [posKey]: tempEntry,
+            [titleKey]: tempEntry,
+          }
+        : prev.tempReadingUrls;
+
+      // On initial page 1 open, save temporary URL & position without cluttering shelf until page 2+
+      if (pagesRead <= 1 && !readingMatch) {
+        if (!prevPos && !tempEntry) return prev;
+        return {
+          ...prev,
+          dirty: true,
+          bookPositions: nextPositions,
+          tempReadingUrls: nextTempUrls,
+          readingActivity: nextActivity,
+        };
+      }
+
       const updatedBook = {
-        ...(savedMatch || {}),
-        ...book,
+        ...stripTemporaryUrls(savedMatch || {}),
+        ...stripTemporaryUrls(book),
+        ...(tempEntry || {}),
         author:
           book.author && book.author !== 'Unknown Author'
             ? book.author
@@ -322,29 +452,6 @@ export function LibraryProvider({ children }) {
         lastReadAt: now,
       };
 
-      if (percentage >= 100) {
-        const completedEntry = {
-          ...updatedBook,
-          finishedAt: existingCompleted?.finishedAt || now,
-        };
-        const existingIdx = prev.completedBooks.findIndex(matchFn);
-        const nextCompleted =
-          existingIdx >= 0
-            ? prev.completedBooks.map((item, i) =>
-                i === existingIdx ? { ...item, ...completedEntry } : item
-              )
-            : [completedEntry, ...prev.completedBooks];
-
-        return {
-          ...prev,
-          dirty: true,
-          bookPositions: nextPositions,
-          readingActivity: nextActivity,
-          completedBooks: nextCompleted,
-          readingBooks: prev.readingBooks.filter((b) => !matchFn(b)),
-        };
-      }
-
       const existing = prev.readingBooks.find(matchFn);
       const merged = existing ? { ...existing, ...updatedBook } : updatedBook;
       const others = prev.readingBooks.filter((b) => !matchFn(b));
@@ -353,6 +460,7 @@ export function LibraryProvider({ children }) {
         ...prev,
         dirty: true,
         bookPositions: nextPositions,
+        tempReadingUrls: nextTempUrls,
         readingActivity: nextActivity,
         readingBooks: [merged, ...others].slice(0, 24),
         completedBooks: prev.completedBooks.filter((b) => !matchFn(b)),
@@ -367,41 +475,49 @@ export function LibraryProvider({ children }) {
         (b.olid && book.olid && b.olid === book.olid) ||
         (b.title && book.title && b.title.toLowerCase() === book.title.toLowerCase());
 
+      const posKey = makeBookKey(book.olid, book.title);
+      const titleKey = makeBookKey(null, book.title);
       const nextSaved = prev.savedBooks.filter((b) => !matchFn(b));
       const nextReading = prev.readingBooks.filter((b) => !matchFn(b));
       const nextCompleted = prev.completedBooks.filter((b) => !matchFn(b));
       const now = Date.now();
 
-      if (targetShelf === 'remove') {
-        return {
-          ...prev,
-          dirty: true,
-          savedBooks: nextSaved,
-          readingBooks: nextReading,
-          completedBooks: nextCompleted,
-        };
-      }
-
-      if (targetShelf === 'want') {
-        return {
-          ...prev,
-          dirty: true,
-          savedBooks: [{ ...book, addedAt: now, addedLabel: 'Added just now' }, ...nextSaved],
-          readingBooks: nextReading,
-          completedBooks: nextCompleted,
-        };
-      }
-
       if (targetShelf === 'reading') {
-        const total = Number(book.totalPages) || Number(book.pages) || 280;
+        const cachedAvail = getCachedAvailability(book.title, book.author, book.olid, 'pdf');
+        const directPdfUrl =
+          book.directPdfUrl || book.pdfUrl || cachedAvail?.pdfUrl || prev.tempReadingUrls[posKey]?.directPdfUrl || null;
+        const directTextUrl =
+          book.directTextUrl || book.textUrl || cachedAvail?.textUrl || prev.tempReadingUrls[posKey]?.directTextUrl || null;
+        const iaId = book.iaId || cachedAvail?.identifier || prev.tempReadingUrls[posKey]?.iaId || null;
+        const total = Number(book.totalPages) || Number(book.pages) || Number(cachedAvail?.pageCount) || 280;
         const curr = Math.max(6, Number(book.currentPage) || Math.round(total * 0.1));
+
+        const tempFields =
+          directPdfUrl || directTextUrl
+            ? {
+                directPdfUrl,
+                directTextUrl,
+                iaId,
+                readFormat: directTextUrl ? 'text' : 'pdf',
+                pageCount: total,
+                tempUrlStoredAt: now,
+              }
+            : {};
+
+        const nextTempUrls =
+          directPdfUrl || directTextUrl
+            ? { ...prev.tempReadingUrls, [posKey]: tempFields, [titleKey]: tempFields }
+            : prev.tempReadingUrls;
+
         return {
           ...prev,
           dirty: true,
+          tempReadingUrls: nextTempUrls,
           savedBooks: nextSaved,
           readingBooks: [
             {
-              ...book,
+              ...stripTemporaryUrls(book),
+              ...tempFields,
               currentPage: curr,
               pagesRead: curr,
               totalPages: total,
@@ -416,16 +532,50 @@ export function LibraryProvider({ children }) {
         };
       }
 
+      // For 'completed', 'want', or 'remove': always purge temporary direct URLs!
+      const nextTempUrls = { ...prev.tempReadingUrls };
+      delete nextTempUrls[posKey];
+      delete nextTempUrls[titleKey];
+      if (targetShelf === 'completed' || targetShelf === 'remove') {
+        evictCachedAvailability(book.olid, book.title);
+      }
+
+      if (targetShelf === 'remove') {
+        return {
+          ...prev,
+          dirty: true,
+          tempReadingUrls: nextTempUrls,
+          savedBooks: nextSaved,
+          readingBooks: nextReading,
+          completedBooks: nextCompleted,
+        };
+      }
+
+      if (targetShelf === 'want') {
+        return {
+          ...prev,
+          dirty: true,
+          tempReadingUrls: nextTempUrls,
+          savedBooks: [
+            { ...stripTemporaryUrls(book), addedAt: now, addedLabel: 'Added just now' },
+            ...nextSaved,
+          ],
+          readingBooks: nextReading,
+          completedBooks: nextCompleted,
+        };
+      }
+
       if (targetShelf === 'completed') {
         const total = Number(book.totalPages) || Number(book.pages) || 280;
         return {
           ...prev,
           dirty: true,
+          tempReadingUrls: nextTempUrls,
           savedBooks: nextSaved,
           readingBooks: nextReading,
           completedBooks: [
             {
-              ...book,
+              ...stripTemporaryUrls(book),
               currentPage: total,
               pagesRead: total,
               totalPages: total,
@@ -585,6 +735,9 @@ export function LibraryProvider({ children }) {
         readingBooks,
         completedBooks,
         bookPositions,
+        tempReadingUrls,
+        getTemporaryReadingUrl,
+        saveTemporaryReadingUrl,
         readingActivity,
         getBookSavedPage,
         updateProgress,

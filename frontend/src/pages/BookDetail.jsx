@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { checkArchiveAvailability, getCachedAvailability, warmBookPdf } from '../services/api';
+import { getBookDescription, getCachedBookDescription } from '../services/bookDescriptionService';
 import { useLibrary } from '../context/LibraryContext';
 import BookCover, { resolveImageUrl } from '../components/BookCover';
 import { useCoverPalette } from '../utils/coverPalette';
@@ -49,10 +50,16 @@ export default function BookDetail() {
   const author = searchParams.get('author') || '';
   const type = searchParams.get('type') || 'pdf';
   const passedCover = searchParams.get('cover') || null;
+  const passedPdf = searchParams.get('pdf') || null;
+  const passedTextUrl = searchParams.get('textUrl') || null;
+  const passedIaId = searchParams.get('iaId') || null;
+  const passedPages = Number(searchParams.get('pages')) || null;
 
   const {
     readingBooks,
     getBookSavedPage,
+    getTemporaryReadingUrl,
+    saveTemporaryReadingUrl,
     toggleSaveBook,
     isSaved,
     chapterProgress,
@@ -64,7 +71,31 @@ export default function BookDetail() {
 
   // Use passed cover URL (e.g. MangaDex or OpenLibrary), or build from OLID
   const isOlid = bookId && bookId.startsWith('OL');
-  const initialCached = getCachedAvailability(title, author, bookId, type);
+  const tempStoredUrl = type !== 'manga' ? getTemporaryReadingUrl(bookId, title) : null;
+  const directKnownAvail =
+    type !== 'manga' && (tempStoredUrl?.directPdfUrl || tempStoredUrl?.directTextUrl || passedPdf || passedTextUrl)
+      ? {
+        isAvailable: true,
+        format: (tempStoredUrl?.directTextUrl || passedTextUrl) ? 'text' : 'pdf',
+        identifier: tempStoredUrl?.iaId || passedIaId || bookId,
+        pdfUrl: tempStoredUrl?.directPdfUrl || passedPdf || null,
+        textUrl: tempStoredUrl?.directTextUrl || passedTextUrl || null,
+        source: (tempStoredUrl?.directTextUrl || passedTextUrl) ? 'gutenberg' : 'archive',
+        pageCount: tempStoredUrl?.pageCount || passedPages || null,
+        volumes: [],
+        author,
+        coverUrl: passedCover,
+        verification: {
+          approved: true,
+          confidence: 0.96,
+          reason: tempStoredUrl
+            ? 'Instant access via temporarily stored Currently Reading URL'
+            : 'Verified Internet Archive edition',
+        },
+      }
+      : null;
+
+  const initialCached = directKnownAvail || getCachedAvailability(title, author, bookId, type);
 
   const [availability, setAvailability] = useState(
     initialCached || { isAvailable: false, identifier: null, volumes: [] }
@@ -76,6 +107,11 @@ export default function BookDetail() {
   const [viewMode, setViewMode] = useState('volumes');
   const [showAllChaptersInVol, setShowAllChaptersInVol] = useState(false);
   const [synopsisExpanded, setSynopsisExpanded] = useState(false);
+
+  const initialBookDesc = type !== 'manga' ? getCachedBookDescription(title, author) : '';
+  const [bookDescription, setBookDescription] = useState(initialBookDesc);
+  const [isDescLoading, setIsDescLoading] = useState(type !== 'manga' && !initialBookDesc);
+  const [bookDescExpanded, setBookDescExpanded] = useState(false);
 
   const volumeHeaderRef = useRef(null);
   const shelfRef = useRef(null);
@@ -96,7 +132,7 @@ export default function BookDetail() {
     type === 'manga' &&
     (isLoading
       ? !isOlid
-      : availability.source === 'mangadex' && volumes.length > 0);
+      : availability.source === 'mangadex' || (!isOlid && availability.source !== 'archive' && availability.source !== 'gutenberg'));
 
   // Cover-derived colour theme for the manga hero banner (instantFallback ensures 0ms dark hero UI with zero plain flash)
   const tint = useCoverPalette(isManga ? coverUrl : null, { instantFallback: true });
@@ -105,14 +141,68 @@ export default function BookDetail() {
     ? 'border-white/25 bg-white/10 text-white/90 backdrop-blur-sm'
     : 'border-outline-variant/50 bg-surface/85 text-on-surface-variant';
 
+  // Separate simultaneous metadata fetch for book synopsis (completely independent of Internet Archive detection)
+  useEffect(() => {
+    if (isManga) return;
+    let cancelled = false;
+    setBookDescExpanded(false);
+
+    const cachedDesc = getCachedBookDescription(title, displayAuthor);
+    if (cachedDesc) {
+      setBookDescription(cachedDesc);
+      setIsDescLoading(false);
+      return;
+    }
+
+    setIsDescLoading(true);
+    setBookDescription('');
+    getBookDescription(title, displayAuthor, bookId)
+      .then((desc) => {
+        if (!cancelled) {
+          setBookDescription(desc || '');
+          setIsDescLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setIsDescLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [title, displayAuthor, bookId, isManga]);
+
   useEffect(() => {
     scrollPageToTopInstant();
     let cancelled = false;
-    const cached = getCachedAvailability(title, author, bookId, type);
-    if (cached) {
-      setAvailability(cached);
+    const tempHit = type !== 'manga' ? getTemporaryReadingUrl(bookId, title) : null;
+    const fastAvail =
+      type !== 'manga' && (tempHit?.directPdfUrl || tempHit?.directTextUrl || passedPdf || passedTextUrl)
+        ? {
+          isAvailable: true,
+          format: (tempHit?.directTextUrl || passedTextUrl) ? 'text' : 'pdf',
+          identifier: tempHit?.iaId || passedIaId || bookId,
+          pdfUrl: tempHit?.directPdfUrl || passedPdf || null,
+          textUrl: tempHit?.directTextUrl || passedTextUrl || null,
+          source: (tempHit?.directTextUrl || passedTextUrl) ? 'gutenberg' : 'archive',
+          pageCount: tempHit?.pageCount || passedPages || null,
+          volumes: [],
+          author,
+          coverUrl: passedCover,
+          verification: {
+            approved: true,
+            confidence: 0.96,
+            reason: tempHit
+              ? 'Instant access via temporarily stored Currently Reading URL'
+              : 'Verified Internet Archive edition',
+          },
+        }
+        : getCachedAvailability(title, author, bookId, type);
+
+    if (fastAvail) {
+      setAvailability(fastAvail);
       setIsLoading(false);
-      if (cached.pdfUrl) warmBookPdf(cached.pdfUrl);
+      if (fastAvail.pdfUrl) warmBookPdf(fastAvail.pdfUrl);
       scrollPageToTopInstant();
       return;
     }
@@ -124,6 +214,23 @@ export default function BookDetail() {
         setAvailability(result);
         setIsLoading(false);
         if (result?.pdfUrl) warmBookPdf(result.pdfUrl);
+        // If this book is already in Currently Reading, store its resolved direct URL temporarily
+        const isCurrentlyReading = (readingBooks || []).some(
+          (b) =>
+            (b.olid && bookId && b.olid === bookId) ||
+            (b.title && title && b.title.toLowerCase() === title.toLowerCase())
+        );
+        if (isCurrentlyReading && (result?.pdfUrl || result?.textUrl)) {
+          saveTemporaryReadingUrl(
+            { olid: bookId, title },
+            {
+              directPdfUrl: result.pdfUrl || null,
+              directTextUrl: result.textUrl || null,
+              iaId: result.identifier || null,
+              pageCount: result.pageCount || null,
+            }
+          );
+        }
         scrollPageToTopInstant();
       }
     };
@@ -131,7 +238,7 @@ export default function BookDetail() {
     return () => {
       cancelled = true;
     };
-  }, [title, type, author, bookId]);
+  }, [title, type, author, bookId, passedPdf, passedTextUrl]);
 
   // Flatten all chapters in order so Reader can navigate Prev/Next chapter seamlessly
   const allChaptersFlat = useMemo(() => {
@@ -403,6 +510,14 @@ export default function BookDetail() {
   // -------------------------------------------------------------------------
   if (!isManga) {
     const savedResumePage = getBookSavedPage ? getBookSavedPage(bookId, title) : null;
+    const nonMangaSaved = isSaved(bookId, title);
+    const nonMangaBookObj = {
+      olid: bookId,
+      title,
+      author: displayAuthor,
+      coverUrl,
+      isManga: false,
+    };
 
     const openNonMangaReader = (startPage = null) => {
       const readerType = availability.format || type;
@@ -433,9 +548,9 @@ export default function BookDetail() {
           <span>Back</span>
         </button>
 
-        <div className="bg-surface-container rounded-2xl p-6 md:p-8 flex flex-col md:flex-row gap-8 shadow-sm">
+        <div className="bg-surface-container rounded-2xl p-5 sm:p-6 md:p-8 flex flex-col md:flex-row gap-6 md:gap-8 shadow-sm">
           {/* Book Cover */}
-          <div className="w-full md:w-1/3 bg-surface-container-high rounded-xl aspect-[2/3] flex items-center justify-center border border-outline-variant/20 shadow-inner overflow-hidden">
+          <div className="w-40 sm:w-52 md:w-1/3 mx-auto md:mx-0 md:self-start bg-surface-container-high rounded-xl aspect-[2/3] flex items-center justify-center border border-outline-variant/20 shadow-md overflow-hidden shrink-0">
             {coverUrl ? (
               <BookCover className="w-full h-full object-cover" title={title} coverUrl={coverUrl} />
             ) : (
@@ -447,18 +562,67 @@ export default function BookDetail() {
 
           {/* Details & Actions */}
           <div className="w-full md:w-2/3 flex flex-col justify-center">
-            <div className="mb-6">
-              <h1 className="text-3xl md:text-4xl font-headline-lg font-bold text-on-surface mb-2">
+            <div className="mb-4 text-center md:text-left">
+              <h1 className="text-2xl sm:text-3xl md:text-4xl font-headline-lg font-bold text-on-surface mb-1.5">
                 {title}
               </h1>
               {displayAuthor && (
-                <p className="text-xl text-on-surface-variant italic font-body-lg">
+                <p className="text-base sm:text-xl text-on-surface-variant italic font-body-lg">
                   by {displayAuthor}
                 </p>
               )}
             </div>
 
-            <div className="h-px w-full bg-outline-variant/30 mb-6"></div>
+            <div className="h-px w-full bg-outline-variant/30 mb-5"></div>
+
+            {/* About this Book (Mockup 1 layout — simultaneous metadata fetch) */}
+            {(isDescLoading || bookDescription) && (
+              <div className="mb-6">
+                <h3 className="font-headline-sm text-lg font-semibold text-on-surface mb-2">
+                  About this Book
+                </h3>
+                {isDescLoading && !bookDescription ? (
+                  <div className="flex flex-col gap-2 animate-pulse py-0.5">
+                    <div className="h-3.5 bg-surface-container-high rounded w-full" />
+                    <div className="h-3.5 bg-surface-container-high rounded w-[96%]" />
+                    <div className="h-3.5 bg-surface-container-high rounded w-[92%]" />
+                    <div className="h-3.5 bg-surface-container-high rounded w-[68%]" />
+                  </div>
+                ) : (
+                  <p className="text-[14.5px] sm:text-[15px] leading-relaxed text-on-surface-variant whitespace-pre-line">
+                    {!bookDescExpanded && bookDescription.length > 270 ? (
+                      <>
+                        {bookDescription
+                          .slice(0, 260)
+                          .replace(/\s+\S*$/, '')
+                          .replace(/[.,;:\s-]+$/, '')}
+                        ...
+                        <button
+                          type="button"
+                          onClick={() => setBookDescExpanded(true)}
+                          className="text-primary font-medium hover:underline cursor-pointer ml-0.5 inline"
+                        >
+                          Read more
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        {bookDescription}
+                        {bookDescription.length > 270 && (
+                          <button
+                            type="button"
+                            onClick={() => setBookDescExpanded(false)}
+                            className="text-primary font-medium hover:underline cursor-pointer ml-1.5 inline"
+                          >
+                            Show less
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </p>
+                )}
+              </div>
+            )}
 
             <h3 className="font-headline-sm text-lg font-semibold mb-4">Reading Options</h3>
 
@@ -473,15 +637,31 @@ export default function BookDetail() {
                   <div className="flex flex-wrap items-center gap-3">
                     <button
                       onClick={() => openNonMangaReader(savedResumePage)}
-                      className="bg-primary text-on-primary px-8 py-3.5 rounded-full font-label-lg font-semibold hover:opacity-90 transition-all flex items-center justify-center gap-2 shadow-sm w-full md:w-auto hover:-translate-y-0.5 hover:shadow-md cursor-pointer"
+                      className="bg-primary text-on-primary px-8 py-3.5 rounded-full font-label-lg font-semibold hover:opacity-90 transition-all flex items-center justify-center gap-2 shadow-sm flex-1 sm:flex-none hover:-translate-y-0.5 hover:shadow-md cursor-pointer"
                     >
                       <span className="material-symbols-outlined text-[22px]">menu_book</span>
                       {savedResumePage ? `Continue · Page ${savedResumePage}` : 'Read Book'}
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleSaveBook(nonMangaBookObj)}
+                      className={`px-4 py-3.5 rounded-full border font-label-md font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${nonMangaSaved
+                        ? 'border-primary bg-primary/10 text-primary'
+                        : 'border-outline-variant/50 bg-surface-container-low hover:bg-surface text-on-surface'
+                        }`}
+                    >
+                      <span
+                        className="material-symbols-outlined text-[20px]"
+                        style={{ fontVariationSettings: nonMangaSaved ? "'FILL' 1" : "'FILL' 0" }}
+                      >
+                        bookmark
+                      </span>
+                      <span>{nonMangaSaved ? 'Saved' : 'Save'}</span>
+                    </button>
                     {savedResumePage && (
                       <button
                         onClick={() => openNonMangaReader(1)}
-                        className="border border-outline-variant/50 bg-surface-container-low hover:bg-surface text-on-surface px-5 py-3.5 rounded-full font-label-md font-semibold transition-colors cursor-pointer"
+                        className="border border-outline-variant/50 bg-surface-container-low hover:bg-surface text-on-surface px-5 py-3.5 rounded-full font-label-md font-semibold transition-colors cursor-pointer w-full sm:w-auto"
                       >
                         Start from Page 1
                       </button>
@@ -541,9 +721,8 @@ export default function BookDetail() {
   const synopsisText =
     availability.description ||
     (volumes.length > 0
-      ? `Read ${title}${displayAuthor ? ` by ${displayAuthor}` : ''} in English across ${volumes.length} ${
-          volumes.length === 1 ? 'volume' : 'volumes'
-        } and ${allChaptersFlat.length} verified chapters.`
+      ? `Read ${title}${displayAuthor ? ` by ${displayAuthor}` : ''} in English across ${volumes.length} ${volumes.length === 1 ? 'volume' : 'volumes'
+      } and ${allChaptersFlat.length} verified chapters.`
       : '');
 
   return (
@@ -560,15 +739,14 @@ export default function BookDetail() {
 
       {/* 1. HERO BANNER CARD (colours derived from the cover immediately on frame 0) */}
       <div
-        className={`relative overflow-hidden rounded-3xl shadow-sm ${
-          onTint ? 'border border-white/10 shadow-lg' : 'border border-outline-variant/30 bg-surface-container'
-        }`}
+        className={`relative overflow-hidden rounded-3xl shadow-sm ${onTint ? 'border border-white/10 shadow-lg' : 'border border-outline-variant/30 bg-surface-container'
+          }`}
         style={
           onTint
             ? {
-                backgroundColor: tint.base,
-                backgroundImage: `radial-gradient(70% 90% at 92% 8%, ${tint.glow} 0%, transparent 60%), radial-gradient(55% 70% at 70% 110%, ${tint.glow2} 0%, transparent 65%), linear-gradient(110deg, ${tint.base} 0%, ${tint.base} 35%, ${tint.baseLight} 100%)`,
-              }
+              backgroundColor: tint.base,
+              backgroundImage: `radial-gradient(70% 90% at 92% 8%, ${tint.glow} 0%, transparent 60%), radial-gradient(55% 70% at 70% 110%, ${tint.glow2} 0%, transparent 65%), linear-gradient(110deg, ${tint.base} 0%, ${tint.base} 35%, ${tint.baseLight} 100%)`,
+            }
             : undefined
         }
       >
@@ -628,9 +806,8 @@ export default function BookDetail() {
         <div className="relative z-10 p-6 md:p-9 flex flex-col md:flex-row gap-7 md:gap-9 items-start md:items-center">
           {/* Sharp Cover */}
           <div
-            className={`w-44 sm:w-52 md:w-60 mx-auto md:mx-0 aspect-[2/3] rounded-2xl bg-surface-container-high overflow-hidden shrink-0 transition-transform duration-300 hover:-translate-y-1 ${
-              onTint ? 'border-[3px] border-white/70 shadow-2xl' : 'border border-white/50 shadow-xl'
-            }`}
+            className={`w-44 sm:w-52 md:w-60 mx-auto md:mx-0 aspect-[2/3] rounded-2xl bg-surface-container-high overflow-hidden shrink-0 transition-transform duration-300 hover:-translate-y-1 ${onTint ? 'border-[3px] border-white/70 shadow-2xl' : 'border border-white/50 shadow-xl'
+              }`}
             style={onTint ? { boxShadow: `0 24px 48px -12px rgba(0,0,0,0.55), 0 0 40px -6px ${tint.accentSoft}` } : undefined}
           >
             {coverUrl ? (
@@ -691,18 +868,20 @@ export default function BookDetail() {
             </div>
 
             {/* Series Stats */}
-            <div className={`flex flex-wrap items-center gap-2 text-sm font-semibold ${onTint ? 'text-white' : 'text-on-surface'}`}>
-              <span className={`material-symbols-outlined text-[17px] ${onTint ? 'text-white/75' : 'text-on-surface-variant'}`}>
-                menu_book
-              </span>
-              <span>
-                {volumes.length} {volumes.length === 1 ? 'Volume' : 'Volumes'}
-              </span>
-              <span className={onTint ? 'text-white/50' : 'text-on-surface-variant'}>·</span>
-              <span>{allChaptersFlat.length} Chapters</span>
-              <span className={onTint ? 'text-white/50' : 'text-on-surface-variant'}>·</span>
-              <span>{(availability.totalSeriesPages || 0).toLocaleString()} pages</span>
-            </div>
+            {volumes.length > 0 && (
+              <div className={`flex flex-wrap items-center gap-2 text-sm font-semibold ${onTint ? 'text-white' : 'text-on-surface'}`}>
+                <span className={`material-symbols-outlined text-[17px] ${onTint ? 'text-white/75' : 'text-on-surface-variant'}`}>
+                  menu_book
+                </span>
+                <span>
+                  {volumes.length} {volumes.length === 1 ? 'Volume' : 'Volumes'}
+                </span>
+                <span className={onTint ? 'text-white/50' : 'text-on-surface-variant'}>·</span>
+                <span>{allChaptersFlat.length} Chapters</span>
+                <span className={onTint ? 'text-white/50' : 'text-on-surface-variant'}>·</span>
+                <span>{(availability.totalSeriesPages || 0).toLocaleString()} pages</span>
+              </div>
+            )}
 
             {/* Synopsis */}
             {synopsisText && (
@@ -730,156 +909,157 @@ export default function BookDetail() {
               </div>
             ) : availability.isAvailable ? (
               <div className="flex flex-wrap items-end gap-x-6 gap-y-4 mt-1">
-              <div className="flex flex-col gap-3 min-w-0">
-                <div className="flex flex-wrap items-center gap-3">
-                  <button
-                    onClick={() => {
-                      const target = resumeChapter || firstChapter;
-                      if (target) {
-                        openMangaReader({
-                          chapterIds: [target.id],
-                          volNum: target.volume,
-                          chNum: target.chapter,
-                          chTitle: target.title,
-                          externalUrl: target.externalUrl,
-                        });
-                      } else {
-                        openMangaReader({});
-                      }
-                    }}
-                    className={`rounded-[999px] pl-4 pr-5 py-2.5 text-[13px] font-semibold hover:-translate-y-0.5 transition-all flex items-center gap-1.5 cursor-pointer ${
-                      onTint ? 'hover:brightness-110' : 'bg-primary text-on-primary shadow-sm hover:opacity-95'
-                    }`}
-                    style={
-                      onTint
-                        ? { backgroundColor: tint.accent, color: tint.onAccent, boxShadow: `0 8px 24px -6px ${tint.accentSoft}` }
-                        : undefined
-                    }
-                  >
-                    <span className="material-symbols-outlined text-[18px]">play_arrow</span>
-                    <span>
-                      {hasStartedSeries && resumeChapter
-                        ? `Continue · Vol. ${resumeChapter.volume} Ch. ${resumeChapter.chapter}`
-                        : firstChapter
-                        ? `Start Reading · Vol. ${firstChapter.volume} ${String(firstChapter.chapter).startsWith('Vol.') ? '' : `Ch. ${firstChapter.chapter}`}`.trim()
-                        : 'Start Reading'}
-                    </span>
-                  </button>
-
-                  {firstChapter && (
+                <div className="flex flex-col gap-3 min-w-0">
+                  <div className="flex flex-wrap items-center gap-3">
                     <button
-                      onClick={() =>
-                        openMangaReader({
-                          chapterIds: [firstChapter.id],
-                          volNum: firstChapter.volume,
-                          chNum: firstChapter.chapter,
-                          chTitle: firstChapter.title,
-                          externalUrl: firstChapter.externalUrl,
-                        })
-                      }
-                      className={`rounded-[999px] border px-5 py-2.5 text-[13px] font-semibold transition-colors cursor-pointer ${
+                      onClick={() => {
+                        const target = resumeChapter || firstChapter;
+                        if (target) {
+                          openMangaReader({
+                            chapterIds: [target.id],
+                            volNum: target.volume,
+                            chNum: target.chapter,
+                            chTitle: target.title,
+                            externalUrl: target.externalUrl,
+                          });
+                        } else {
+                          openMangaReader({});
+                        }
+                      }}
+                      className={`rounded-[999px] pl-4 pr-5 py-2.5 text-[13px] font-semibold hover:-translate-y-0.5 transition-all flex items-center gap-1.5 cursor-pointer ${onTint ? 'hover:brightness-110' : 'bg-primary text-on-primary shadow-sm hover:opacity-95'
+                        }`}
+                      style={
                         onTint
+                          ? { backgroundColor: tint.accent, color: tint.onAccent, boxShadow: `0 8px 24px -6px ${tint.accentSoft}` }
+                          : undefined
+                      }
+                    >
+                      <span className="material-symbols-outlined text-[18px]">play_arrow</span>
+                      <span>
+                        {hasStartedSeries && resumeChapter
+                          ? `Continue · Vol. ${resumeChapter.volume} Ch. ${resumeChapter.chapter}`
+                          : firstChapter
+                            ? `Start Reading · Vol. ${firstChapter.volume} ${String(firstChapter.chapter).startsWith('Vol.') ? '' : `Ch. ${firstChapter.chapter}`}`.trim()
+                            : 'Start Reading'}
+                      </span>
+                    </button>
+
+                    {firstChapter && (
+                      <button
+                        onClick={() =>
+                          openMangaReader({
+                            chapterIds: [firstChapter.id],
+                            volNum: firstChapter.volume,
+                            chNum: firstChapter.chapter,
+                            chTitle: firstChapter.title,
+                            externalUrl: firstChapter.externalUrl,
+                          })
+                        }
+                        className={`rounded-[999px] border px-5 py-2.5 text-[13px] font-semibold transition-colors cursor-pointer ${onTint
                           ? 'border-white/40 bg-white/10 hover:bg-white/20 text-white backdrop-blur-sm'
                           : 'border-outline-variant/60 bg-surface/85 hover:bg-surface text-on-surface'
-                      }`}
-                    >
-                      Start from Vol. 1
-                    </button>
-                  )}
+                          }`}
+                      >
+                        Start from Vol. 1
+                      </button>
+                    )}
 
-                  <button
-                    onClick={() => toggleSaveBook(bookMetaForSave)}
-                    title={saved ? 'Remove from Library' : 'Save to Library'}
-                    className={`w-10 h-10 rounded-[999px] border flex items-center justify-center transition-colors cursor-pointer ${
-                      onTint
+                    <button
+                      onClick={() => toggleSaveBook(bookMetaForSave)}
+                      title={saved ? 'Remove from Library' : 'Save to Library'}
+                      className={`w-10 h-10 rounded-[999px] border flex items-center justify-center transition-colors cursor-pointer ${onTint
                         ? saved
                           ? 'border-white/60 bg-white/25 text-white'
                           : 'border-white/40 bg-white/10 hover:bg-white/20 text-white backdrop-blur-sm'
                         : saved
-                        ? 'border-primary bg-primary/10 text-primary'
-                        : 'border-outline-variant/60 bg-surface/85 hover:bg-surface text-on-surface-variant hover:text-primary'
-                    }`}
-                  >
-                    <span
-                      className="material-symbols-outlined text-[19px]"
-                      style={{ fontVariationSettings: saved ? "'FILL' 1" : "'FILL' 0" }}
+                          ? 'border-primary bg-primary/10 text-primary'
+                          : 'border-outline-variant/60 bg-surface/85 hover:bg-surface text-on-surface-variant hover:text-primary'
+                        }`}
                     >
-                      bookmark
-                    </span>
-                  </button>
-                </div>
-
-                {/* Overall Series Progress */}
-                <div className="flex flex-col gap-1.5 w-full max-w-md">
-                  <div className={`h-1.5 w-full rounded-[999px] overflow-hidden ${onTint ? 'bg-white/20' : 'bg-outline-variant/30'}`}>
-                    <div
-                      className={`h-full rounded-[999px] transition-all duration-300 ${onTint ? '' : 'bg-primary'}`}
-                      style={{ width: `${seriesReadPercent}%`, ...(onTint ? { backgroundColor: tint.accent } : {}) }}
-                    />
-                  </div>
-                  <div className={`flex items-center justify-between gap-3 text-xs font-medium ${onTint ? 'text-white/80' : 'text-on-surface-variant'}`}>
-                    <span>
-                      <span style={onTint ? { color: tint.accent } : undefined} className={onTint ? 'font-semibold' : 'font-semibold text-primary'}>
-                        {seriesReadPercent}% read
+                      <span
+                        className="material-symbols-outlined text-[19px]"
+                        style={{ fontVariationSettings: saved ? "'FILL' 1" : "'FILL' 0" }}
+                      >
+                        bookmark
                       </span>
-                      {' · '}
-                      {seriesReadCount} of {allChaptersFlat.length} chapters
-                    </span>
-                    {lastReadLabel && <span className="whitespace-nowrap">Last read {lastReadLabel}</span>}
+                    </button>
+                  </div>
+
+                  {/* Overall Series Progress */}
+                  <div className="flex flex-col gap-1.5 w-full max-w-md">
+                    <div className={`h-1.5 w-full rounded-[999px] overflow-hidden ${onTint ? 'bg-white/20' : 'bg-outline-variant/30'}`}>
+                      <div
+                        className={`h-full rounded-[999px] transition-all duration-300 ${onTint ? '' : 'bg-primary'}`}
+                        style={{ width: `${seriesReadPercent}%`, ...(onTint ? { backgroundColor: tint.accent } : {}) }}
+                      />
+                    </div>
+                    <div className={`flex items-center justify-between gap-3 text-xs font-medium ${onTint ? 'text-white/80' : 'text-on-surface-variant'}`}>
+                      <span>
+                        <span style={onTint ? { color: tint.accent } : undefined} className={onTint ? 'font-semibold' : 'font-semibold text-primary'}>
+                          {seriesReadPercent}% read
+                        </span>
+                        {' · '}
+                        {seriesReadCount} of {allChaptersFlat.length} chapters
+                      </span>
+                      {lastReadLabel && <span className="whitespace-nowrap">Last read {lastReadLabel}</span>}
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              {/* Up Next mini card */}
-              {upNextChapter && (
-                <button
-                  onClick={() =>
-                    openMangaReader({
-                      chapterIds: [upNextChapter.id],
-                      volNum: upNextChapter.volume,
-                      chNum: upNextChapter.chapter,
-                      chTitle: upNextChapter.title,
-                    })
-                  }
-                  className={`group flex items-center gap-3 rounded-2xl border p-2.5 pr-3 text-left w-full sm:w-[270px] transition-colors cursor-pointer ${
-                    onTint
+                {/* Up Next mini card */}
+                {upNextChapter && (
+                  <button
+                    onClick={() =>
+                      openMangaReader({
+                        chapterIds: [upNextChapter.id],
+                        volNum: upNextChapter.volume,
+                        chNum: upNextChapter.chapter,
+                        chTitle: upNextChapter.title,
+                      })
+                    }
+                    className={`group flex items-center gap-3 rounded-2xl border p-2.5 pr-3 text-left w-full sm:w-[270px] transition-colors cursor-pointer ${onTint
                       ? 'border-white/20 bg-white/10 hover:bg-white/15 backdrop-blur-md text-white'
                       : 'border-outline-variant/40 bg-surface/85 hover:bg-surface text-on-surface'
-                  }`}
-                >
-                  <div className="w-12 h-16 rounded-lg overflow-hidden shrink-0 bg-black/20">
-                    {(upNextChapter.volumeCoverUrl || coverUrl) && (
-                      <BookCover
-                        title={upNextChapter.title || `Chapter ${upNextChapter.chapter}`}
-                        coverUrl={upNextChapter.volumeCoverUrl || coverUrl}
-                        className="w-full h-full object-cover"
-                      />
-                    )}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className={`text-[11px] font-medium ${onTint ? 'text-white/65' : 'text-on-surface-variant'}`}>Up next</p>
-                    <p className="text-sm font-semibold truncate">
-                      Ch. {upNextChapter.chapter}
-                      {upNextChapter.title ? ` · ${upNextChapter.title}` : ''}
-                    </p>
-                    <p className={`text-[11px] ${onTint ? 'text-white/65' : 'text-on-surface-variant'}`}>
-                      Vol. {upNextChapter.volume} · {upNextChapter.pages} pages
-                    </p>
-                  </div>
-                  <span
-                    className={`w-8 h-8 rounded-[999px] flex items-center justify-center shrink-0 transition-transform group-hover:scale-105 ${onTint ? 'bg-white/20' : 'bg-primary/10 text-primary'}`}
+                      }`}
                   >
-                    <span className="material-symbols-outlined text-[18px]">play_arrow</span>
-                  </span>
-                </button>
-              )}
+                    <div className="w-12 h-16 rounded-lg overflow-hidden shrink-0 bg-black/20">
+                      {(upNextChapter.volumeCoverUrl || coverUrl) && (
+                        <BookCover
+                          title={upNextChapter.title || `Chapter ${upNextChapter.chapter}`}
+                          coverUrl={upNextChapter.volumeCoverUrl || coverUrl}
+                          className="w-full h-full object-cover"
+                        />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className={`text-[11px] font-medium ${onTint ? 'text-white/65' : 'text-on-surface-variant'}`}>Up next</p>
+                      <p className="text-sm font-semibold truncate">
+                        Ch. {upNextChapter.chapter}
+                        {upNextChapter.title ? ` · ${upNextChapter.title}` : ''}
+                      </p>
+                      <p className={`text-[11px] ${onTint ? 'text-white/65' : 'text-on-surface-variant'}`}>
+                        Vol. {upNextChapter.volume} · {upNextChapter.pages} pages
+                      </p>
+                    </div>
+                    <span
+                      className={`w-8 h-8 rounded-[999px] flex items-center justify-center shrink-0 transition-transform group-hover:scale-105 ${onTint ? 'bg-white/20' : 'bg-primary/10 text-primary'}`}
+                    >
+                      <span className="material-symbols-outlined text-[18px]">play_arrow</span>
+                    </span>
+                  </button>
+                )}
               </div>
             ) : (
-              <div className="bg-error-container/30 text-error px-4 py-3 rounded-xl text-sm border border-error/20 flex gap-2 items-start max-w-lg">
-                <span className="material-symbols-outlined text-[18px] shrink-0 mt-0.5">error</span>
+              <div
+                className={`px-4 py-3 rounded-xl text-sm border flex gap-2.5 items-start max-w-lg ${onTint
+                  ? 'bg-black/35 text-white/90 border-white/20 backdrop-blur-md'
+                  : 'bg-error-container/30 text-error border-error/20'
+                  }`}
+              >
+                <span className="material-symbols-outlined text-[18px] shrink-0 mt-0.5">info</span>
                 <p>
                   {availability.message ||
-                    'No freely readable English chapters were found for this manga.'}
+                    'No self-hosted English chapters are currently available on MangaDex for this series.'}
                 </p>
               </div>
             )}
@@ -908,11 +1088,10 @@ export default function BookDetail() {
                 setViewMode('volumes');
                 setShowAllChaptersInVol(false);
               }}
-              className={`px-4 py-1.5 rounded-[999px] text-xs font-semibold transition-all cursor-pointer ${
-                viewMode === 'volumes'
-                  ? 'bg-surface text-on-surface shadow-xs'
-                  : 'text-on-surface-variant hover:text-on-surface'
-              }`}
+              className={`px-4 py-1.5 rounded-[999px] text-xs font-semibold transition-all cursor-pointer ${viewMode === 'volumes'
+                ? 'bg-surface text-on-surface shadow-xs'
+                : 'text-on-surface-variant hover:text-on-surface'
+                }`}
             >
               Volumes
             </button>
@@ -921,11 +1100,10 @@ export default function BookDetail() {
                 setViewMode('all');
                 setShowAllChaptersInVol(true);
               }}
-              className={`px-4 py-1.5 rounded-[999px] text-xs font-semibold transition-all cursor-pointer ${
-                viewMode === 'all'
-                  ? 'bg-surface text-on-surface shadow-xs'
-                  : 'text-on-surface-variant hover:text-on-surface'
-              }`}
+              className={`px-4 py-1.5 rounded-[999px] text-xs font-semibold transition-all cursor-pointer ${viewMode === 'all'
+                ? 'bg-surface text-on-surface shadow-xs'
+                : 'text-on-surface-variant hover:text-on-surface'
+                }`}
             >
               All Chapters
             </button>
@@ -1023,16 +1201,14 @@ export default function BookDetail() {
                 <div
                   key={vol.volume}
                   onClick={() => selectVolumeAndScroll(vol.volume)}
-                  className={`flex flex-col items-center gap-2 cursor-pointer group snap-start ${
-                    orderedVolumes.length > 6 ? 'w-[125px] sm:w-[144px] shrink-0' : ''
-                  }`}
+                  className={`flex flex-col items-center gap-2 cursor-pointer group snap-start ${orderedVolumes.length > 6 ? 'w-[125px] sm:w-[144px] shrink-0' : ''
+                    }`}
                 >
                   <div
-                    className={`relative w-full aspect-[2/3] rounded-xl overflow-hidden bg-surface-container-high transition-all duration-200 ${
-                      isSelected
-                        ? 'ring-2 ring-primary ring-offset-2 ring-offset-surface shadow-md -translate-y-0.5'
-                        : 'border border-outline-variant/30 shadow-xs group-hover:shadow-md group-hover:-translate-y-0.5'
-                    }`}
+                    className={`relative w-full aspect-[2/3] rounded-xl overflow-hidden bg-surface-container-high transition-all duration-200 ${isSelected
+                      ? 'ring-2 ring-primary ring-offset-2 ring-offset-surface shadow-md -translate-y-0.5'
+                      : 'border border-outline-variant/30 shadow-xs group-hover:shadow-md group-hover:-translate-y-0.5'
+                      }`}
                   >
                     {vol.coverUrl || coverUrl ? (
                       <BookCover
@@ -1069,11 +1245,10 @@ export default function BookDetail() {
 
                   <div className="text-center">
                     <p
-                      className={`text-xs sm:text-sm transition-colors ${
-                        isSelected
-                          ? 'text-primary font-bold'
-                          : 'text-on-surface font-medium group-hover:text-primary'
-                      }`}
+                      className={`text-xs sm:text-sm transition-colors ${isSelected
+                        ? 'text-primary font-bold'
+                        : 'text-on-surface font-medium group-hover:text-primary'
+                        }`}
                     >
                       Vol. {vol.volume}
                     </p>
@@ -1171,18 +1346,17 @@ export default function BookDetail() {
                   {activeVolResumeCh && getChapterState(activeVolResumeCh.id).status === 'reading'
                     ? `Continue Ch. ${activeVolResumeCh.chapter}`
                     : activeVolResumeCh
-                    ? `Read Ch. ${activeVolResumeCh.chapter}`
-                    : `Read ${activeVolume.label}`}
+                      ? `Read Ch. ${activeVolResumeCh.chapter}`
+                      : `Read ${activeVolume.label}`}
                 </span>
               </button>
 
               <button
                 onClick={() => markVolumeRead(activeVolume.chapters, bookId)}
-                className={`rounded-[999px] border px-4 py-2.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer flex items-center gap-1.5 ${
-                  activeVolAllRead
-                    ? 'border-[#2e7d32]/40 bg-[#2e7d32]/10 text-[#2e7d32]'
-                    : 'border-outline-variant/60 bg-surface hover:bg-surface-container text-on-surface'
-                }`}
+                className={`rounded-[999px] border px-4 py-2.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer flex items-center gap-1.5 ${activeVolAllRead
+                  ? 'border-[#2e7d32]/40 bg-[#2e7d32]/10 text-[#2e7d32]'
+                  : 'border-outline-variant/60 bg-surface hover:bg-surface-container text-on-surface'
+                  }`}
               >
                 {activeVolAllRead && (
                   <span className="material-symbols-outlined text-[16px]">check</span>
@@ -1242,13 +1416,12 @@ export default function BookDetail() {
                       externalUrl: ch.externalUrl,
                     })
                   }
-                  className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 px-4 md:px-6 py-4 transition-colors cursor-pointer group ${
-                    isReading
-                      ? 'bg-[#ffdbcf]/45 border-l-4 border-l-primary'
-                      : isRead
+                  className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 px-4 md:px-6 py-4 transition-colors cursor-pointer group ${isReading
+                    ? 'bg-[#ffdbcf]/45 border-l-4 border-l-primary'
+                    : isRead
                       ? 'bg-surface/60 opacity-85 hover:opacity-100'
                       : 'bg-surface-container-lowest hover:bg-[#ffdbcf]/25'
-                  }`}
+                    }`}
                 >
                   {/* Left: Thumbnail + CH Badge + Title/Progress */}
                   <div className="flex items-center gap-3.5 sm:gap-4 min-w-0 flex-1">
@@ -1337,11 +1510,10 @@ export default function BookDetail() {
                             toggleChapterBookmark(ch.id);
                           }}
                           title={bookmarked ? 'Remove chapter bookmark' : 'Bookmark chapter'}
-                          className={`w-8 h-8 rounded-[999px] border flex items-center justify-center transition-colors cursor-pointer ${
-                            bookmarked
-                              ? 'border-primary bg-primary/10 text-primary'
-                              : 'border-outline-variant/50 bg-surface text-on-surface-variant hover:text-primary'
-                          }`}
+                          className={`w-8 h-8 rounded-[999px] border flex items-center justify-center transition-colors cursor-pointer ${bookmarked
+                            ? 'border-primary bg-primary/10 text-primary'
+                            : 'border-outline-variant/50 bg-surface text-on-surface-variant hover:text-primary'
+                            }`}
                         >
                           <span
                             className="material-symbols-outlined text-[16px]"

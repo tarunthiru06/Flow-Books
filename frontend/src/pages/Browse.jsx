@@ -1,9 +1,17 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { resolveImageUrl } from '../components/BookCover';
-import { getTrendingBooks, getBooksByCategory, prefetchBookOnHover, cancelBookHoverPrefetch } from '../services/api';
+import {
+  getExploreBooks,
+  getPersonalizedRecommendations,
+  getCachedPersonalizedRecommendations,
+  prefetchBookOnHover,
+  cancelBookHoverPrefetch,
+} from '../services/api';
+import { getExploreSessionBooks, saveExploreSessionBooks } from '../services/exploreSession';
+import { getBookDescription, getCachedBookDescription } from '../services/bookDescriptionService';
 import { useLibrary } from '../context/LibraryContext';
-import { buildBookDetailUrl } from '../utils/mangaDetection';
+import { buildBookDetailUrl, isMangaTitle } from '../utils/mangaDetection';
 
 // ---------------------------------------------------------------------------
 // Palette presets for the editorial colored cover placeholder (and mini covers)
@@ -78,48 +86,105 @@ const CURATED_COLLECTIONS = [
   },
 ];
 
-const BECAUSE_YOU_READ_LIST = [
-  {
-    rank: '01',
-    title: 'Never Let Me Go',
-    author: 'Kazuo Ishiguro',
-    year: 2005,
-    rating: '4.4',
-    olid: 'OL5735363W',
-    coverUrl: 'https://covers.openlibrary.org/b/isbn/9781400078776-L.jpg',
-    palette: { bg: '#d6dbe0', circle: '#7e8891', text: '#1f1a16' },
-  },
-  {
-    rank: '02',
-    title: 'The Remains of the Day',
-    author: 'Kazuo Ishiguro',
-    year: 1989,
-    rating: '4.5',
-    olid: 'OL5735340W',
-    coverUrl: 'https://covers.openlibrary.org/b/isbn/9780679731726-L.jpg',
-    palette: { bg: '#3d4c35', circle: '#6b7f5e', text: '#f4f1ea' },
-  },
-  {
-    rank: '03',
-    title: 'Exhalation',
-    author: 'Ted Chiang',
-    year: 2019,
-    rating: '4.6',
-    olid: 'OL20092616W',
-    coverUrl: 'https://covers.openlibrary.org/b/isbn/9781101947883-L.jpg',
-    palette: { bg: '#163f47', circle: '#2e7785', text: '#f4f1ea' },
-  },
-  {
-    rank: '04',
-    title: 'The Left Hand of Darkness',
-    author: 'Ursula K. Le Guin',
-    year: 1969,
-    rating: '4.3',
-    olid: 'OL59852W',
-    coverUrl: 'https://covers.openlibrary.org/b/isbn/9780441478125-L.jpg',
-    palette: { bg: '#dce3ea', circle: '#6e93b5', text: '#1f1a16' },
-  },
-];
+const REC_ANCHOR_STORAGE_KEY = 'folio_explore_rec_anchor_v1';
+const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * Selects a stable anchor (Book OR Manga) for the Explore recommendations card so casual
+ * 5-second peeks never flip the recommendations, while keeping Manga -> Manga and Book -> Book:
+ *   1. Most recently Completed item (updates immediately when a new item is finished)
+ *   2. Existing 7-day locked anchor in localStorage (auto-upgraded with isManga/olid if needed)
+ *   3. Meaningful read (>= 30% progress or >= 25 pages read) OR a Saved item (locked for 7 days)
+ *   4. Otherwise null -> renders "Recommended to Start With"
+ */
+function detectAnchorIsManga(item) {
+  if (!item) return false;
+  return Boolean(
+    item.isManga ||
+      item.readFormat === 'manga' ||
+      item.source === 'mangadex' ||
+      isMangaTitle(item.title, item)
+  );
+}
+
+function resolveRecommendationAnchor({ completedBooks, readingBooks, savedBooks }) {
+  const isValidItem = (b) => Boolean(b?.title);
+  const allLibraryItems = [
+    ...(completedBooks || []),
+    ...(readingBooks || []),
+    ...(savedBooks || []),
+  ];
+
+  const topCompleted = (completedBooks || []).find(isValidItem);
+  if (topCompleted) {
+    const anchor = {
+      title: topCompleted.title,
+      author: topCompleted.author || '',
+      olid: topCompleted.olid || '',
+      isManga: detectAnchorIsManga(topCompleted),
+      reason: 'completed',
+      lockedAt: Date.now(),
+    };
+    try {
+      window.localStorage.setItem(REC_ANCHOR_STORAGE_KEY, JSON.stringify(anchor));
+    } catch {}
+    return anchor;
+  }
+
+  try {
+    const raw = window.localStorage.getItem(REC_ANCHOR_STORAGE_KEY);
+    if (raw) {
+      const saved = JSON.parse(raw);
+      if (
+        saved?.title &&
+        saved.reason !== 'completed' &&
+        Date.now() - Number(saved.lockedAt || 0) < SEVEN_DAYS_MS
+      ) {
+        const libMatch = allLibraryItems.find(
+          (b) => b?.title && b.title.toLowerCase() === saved.title.toLowerCase()
+        );
+        const resolvedIsManga =
+          typeof saved.isManga === 'boolean'
+            ? saved.isManga
+            : detectAnchorIsManga(libMatch || saved);
+        const resolvedOlid = saved.olid || libMatch?.olid || '';
+        const upgraded = {
+          title: saved.title,
+          author: saved.author || libMatch?.author || '',
+          olid: resolvedOlid,
+          isManga: resolvedIsManga,
+          reason: saved.reason || 'locked',
+          lockedAt: saved.lockedAt,
+        };
+        if (typeof saved.isManga !== 'boolean' || (!saved.olid && resolvedOlid)) {
+          window.localStorage.setItem(REC_ANCHOR_STORAGE_KEY, JSON.stringify(upgraded));
+        }
+        return upgraded;
+      }
+    }
+  } catch {}
+
+  const meaningfulRead = (readingBooks || []).find(
+    (b) => isValidItem(b) && (Number(b.progress) >= 30 || Number(b.pagesRead) >= 25)
+  );
+  const candidate = meaningfulRead || (savedBooks || []).find(isValidItem);
+  if (candidate) {
+    const anchor = {
+      title: candidate.title,
+      author: candidate.author || '',
+      olid: candidate.olid || '',
+      isManga: detectAnchorIsManga(candidate),
+      reason: meaningfulRead ? 'progress' : 'saved',
+      lockedAt: Date.now(),
+    };
+    try {
+      window.localStorage.setItem(REC_ANCHOR_STORAGE_KEY, JSON.stringify(anchor));
+    } catch {}
+    return anchor;
+  }
+
+  return null;
+}
 
 const AUTHORS_TO_FOLLOW = [
   { id: 'ishiguro', initials: 'KI', name: 'Kazuo Ishiguro', booksCount: '8 books', color: '#496a52' },
@@ -145,30 +210,11 @@ function ExploreBookCover({
 }) {
   const pal = customPalette || COVER_PALETTES[paletteIndex % COVER_PALETTES.length];
   const resolved = resolveImageUrl(coverUrl);
-  const [imgFailed, setImgFailed] = useState(false);
+  const [imgState, setImgState] = useState(() => (resolved ? 'loading' : 'failed'));
 
   useEffect(() => {
-    setImgFailed(false);
+    setImgState(resolved ? 'loading' : 'failed');
   }, [resolved]);
-
-  if (resolved && !imgFailed) {
-    return (
-      <img
-        src={resolved}
-        alt={`Cover of ${title}`}
-        loading="lazy"
-        referrerPolicy="no-referrer"
-        style={{ objectFit: 'cover', width: '100%', height: '100%' }}
-        className="w-full h-full object-cover block select-none transition-transform duration-500 group-hover:scale-[1.03]"
-        onLoad={(e) => {
-          if (e.currentTarget.naturalWidth < 10) {
-            setImgFailed(true);
-          }
-        }}
-        onError={() => setImgFailed(true)}
-      />
-    );
-  }
 
   return (
     <div
@@ -177,7 +223,7 @@ function ExploreBookCover({
     >
       {/* Subtle left book-spine highlight & crease */}
       <div
-        className="absolute left-0 top-0 bottom-0 w-2.5 z-20 pointer-events-none"
+        className="absolute left-0 top-0 bottom-0 w-2.5 z-10 pointer-events-none"
         style={{
           background:
             'linear-gradient(to right, rgba(255,255,255,0.22) 0%, rgba(0,0,0,0.12) 45%, rgba(255,255,255,0.08) 75%, transparent 100%)',
@@ -190,7 +236,7 @@ function ExploreBookCover({
         style={{ backgroundColor: pal.circle }}
       />
 
-      {/* Editorial typography placeholder (only shown when no real cover image exists) */}
+      {/* Warm editorial cover placeholder stays visible while the real cover loads (zero white flash!) */}
       <div
         className={`relative z-10 flex flex-col justify-between h-full ${
           compact ? 'p-2' : 'p-3.5 sm:p-4'
@@ -216,6 +262,27 @@ function ExploreBookCover({
           </p>
         )}
       </div>
+
+      {resolved && imgState !== 'failed' && (
+        <img
+          src={resolved}
+          alt={`Cover of ${title}`}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          style={{ objectFit: 'cover', width: '100%', height: '100%' }}
+          className={`absolute inset-0 z-20 w-full h-full object-cover block select-none transition-all duration-500 group-hover:scale-[1.03] ${
+            imgState === 'loaded' ? 'opacity-100' : 'opacity-0'
+          }`}
+          onLoad={(e) => {
+            if (e.currentTarget.naturalWidth < 10) {
+              setImgState('failed');
+            } else {
+              setImgState('loaded');
+            }
+          }}
+          onError={() => setImgState('failed')}
+        />
+      )}
     </div>
   );
 }
@@ -238,7 +305,7 @@ export default function Browse() {
     }
   });
 
-  const { toggleSaveBook, isSaved, readingBooks } = useLibrary();
+  const { toggleSaveBook, isSaved, readingBooks, completedBooks, savedBooks } = useLibrary();
 
   useEffect(() => {
     try {
@@ -261,17 +328,23 @@ export default function Browse() {
 
   useEffect(() => {
     let cancelled = false;
+    const sessionKey = activeSlug || 'all';
+    const cachedSession = getExploreSessionBooks(sessionKey);
+    if (cachedSession && cachedSession.length > 0) {
+      setBooks(cachedSession);
+      setIsLoading(false);
+      return () => {
+        cancelled = true;
+      };
+    }
+
     const fetchBooks = async () => {
       setIsLoading(true);
       try {
-        let results = [];
-        if (activeSlug) {
-          results = await getBooksByCategory(activeSlug, 18);
-        } else {
-          results = await getTrendingBooks();
-        }
+        const results = await getExploreBooks(activeSlug || 'explore-all', 18);
         if (!cancelled) {
           setBooks(results || []);
+          saveExploreSessionBooks(sessionKey, results || []);
         }
       } catch (error) {
         console.error('Error loading Explore books:', error);
@@ -286,59 +359,172 @@ export default function Browse() {
     };
   }, [activeSlug]);
 
-  // Featured Editor's Pick book (matches reference banner by default, or uses genre's lead title when filtered)
+  const [featuredDesc, setFeaturedDesc] = useState('');
+
+  // Featured Editor's Pick book (uses the genre's verified lead book when filtered)
   const featuredBook = useMemo(() => {
     if (activeSlug && books.length > 0) {
       const b = books[0];
+      const pagesNum = Number(b.pageCount) || 320;
+      const hours = Math.max(2, Math.round(pagesNum / 45));
       return {
+        ...b,
         title: b.title,
         author: b.author || 'Featured Author',
         olid: b.olid || 'OL28286614M',
         coverUrl: b.coverUrl || null,
         isManga: Boolean(b.isManga),
         description:
-          'An acclaimed modern work exploring ambition, memory, and the fragile architecture of human connection across decades.',
-        rating: '4.7',
-        ratingsCount: '148k ratings',
-        pages: '384',
-        readingTime: '~8 h',
-        genre: currentGenre || 'Featured',
-        subgenre: b.isManga ? 'Illustrated' : 'Literary',
+          featuredDesc ||
+          `A top-rated ${b.genre || currentGenre || 'featured'} edition by ${b.author || 'an acclaimed author'}, verified and ready to read immediately on Folio.`,
+        rating: Number(b.rating || 4.4).toFixed(1),
+        ratingsCount: b.firstPublishYear ? `Published ${b.firstPublishYear}` : 'Verified Edition',
+        pages: b.pageCount ? String(b.pageCount) : 'Full',
+        readingTime: `~${hours} h`,
+        genre: b.genre || currentGenre || 'Featured',
+        subgenre: b.isManga ? 'Illustrated' : 'Readable Now',
         useEditorialCover: false,
       };
     }
+    const leadAll = books[0];
     return {
-      title: 'Tomorrow, and Tomorrow, and Tomorrow',
-      author: 'Gabrielle Zevin',
-      olid: 'OL35621358M',
-      coverUrl: 'https://covers.openlibrary.org/b/isbn/9780593321201-L.jpg',
+      ...(leadAll || {}),
+      title: leadAll?.title || 'Tomorrow, and Tomorrow, and Tomorrow',
+      author: leadAll?.author || 'Gabrielle Zevin',
+      olid: leadAll?.olid || 'OL35621358M',
+      coverUrl:
+        leadAll?.coverUrl || 'https://covers.openlibrary.org/b/isbn/9780593321201-L.jpg',
       isManga: false,
       description:
+        featuredDesc ||
         'Two friends build video games together over thirty years, and learn that the worlds they make are easier to love than each other.',
-      rating: '4.6',
-      ratingsCount: '212k ratings',
-      pages: '416',
-      readingTime: '~9 h',
-      genre: 'Fiction',
-      subgenre: 'Literary',
+      rating: Number(leadAll?.rating || 4.6).toFixed(1),
+      ratingsCount: leadAll?.firstPublishYear
+        ? `Published ${leadAll.firstPublishYear}`
+        : 'Verified Edition',
+      pages: leadAll?.pageCount ? String(leadAll.pageCount) : '416',
+      readingTime: '~8 h',
+      genre: leadAll?.genre || 'Fiction',
+      subgenre: 'Readable Now',
     };
-  }, [activeSlug, books, currentGenre]);
+  }, [activeSlug, books, currentGenre, featuredDesc]);
 
-  // Top 6 trending books (reorders slightly when switching This week / This month / All time)
+  useEffect(() => {
+    if (!featuredBook?.title || featuredBook.isManga) {
+      setFeaturedDesc('');
+      return;
+    }
+    let cancelled = false;
+    const cached = getCachedBookDescription(featuredBook.title, featuredBook.author);
+    if (cached) {
+      setFeaturedDesc(cached);
+      return;
+    }
+    setFeaturedDesc('');
+    getBookDescription(featuredBook.title, featuredBook.author, featuredBook.olid)
+      .then((d) => {
+        if (!cancelled && d) setFeaturedDesc(d);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [featuredBook?.title, featuredBook?.author, featuredBook?.olid, featuredBook?.isManga]);
+
+  // Distinct 6-book slices for This week / This month / All time (never just reversing the same 5 books!)
   const topSixBooks = useMemo(() => {
-    const base = books.slice(0, 6);
-    if (trendingRange === 'month' && base.length > 2) {
-      return [...base.slice(1), base[0]];
+    if (trendingRange === 'month' && books.length >= 12) {
+      return books.slice(6, 12);
     }
-    if (trendingRange === 'all' && base.length > 3) {
-      return [...base].reverse();
+    if (trendingRange === 'all' && books.length >= 18) {
+      return books.slice(12, 18);
     }
-    return base;
+    if (trendingRange === 'month' && books.length > 6) {
+      return books.slice(6, 12);
+    }
+    if (trendingRange === 'all' && books.length > 6) {
+      return [...books].sort((a, b) => (Number(b.rating) || 0) - (Number(a.rating) || 0)).slice(0, 6);
+    }
+    return books.slice(0, 6);
   }, [books, trendingRange]);
 
-  const remainingBooks = useMemo(() => books.slice(6), [books]);
+  const remainingBooks = useMemo(() => {
+    const shownKeys = new Set(topSixBooks.map((b) => String(b.olid || b.title).toLowerCase()));
+    return books.filter((b) => !shownKeys.has(String(b.olid || b.title).toLowerCase()));
+  }, [books, topSixBooks]);
 
-  const lastReadTitle = readingBooks?.[0]?.title || 'Klara and the Sun';
+  const recAnchor = useMemo(
+    () => resolveRecommendationAnchor({ completedBooks, readingBooks, savedBooks }),
+    [completedBooks, readingBooks, savedBooks]
+  );
+
+  const recExcludeKey = useMemo(() => {
+    const titles = new Set();
+    (completedBooks || []).forEach((b) => b?.title && titles.add(b.title));
+    (savedBooks || []).forEach((b) => b?.title && titles.add(b.title));
+    (readingBooks || []).forEach((b) => {
+      if (b?.title && (Number(b.progress) >= 20 || Number(b.pagesRead) >= 15)) {
+        titles.add(b.title);
+      }
+    });
+    return [...titles].join('||');
+  }, [completedBooks, savedBooks, readingBooks]);
+
+  const [recState, setRecState] = useState(() => {
+    const initialExcludes = recExcludeKey ? recExcludeKey.split('||').filter(Boolean) : [];
+    const initialCached = getCachedPersonalizedRecommendations(
+      recAnchor?.title || '',
+      initialExcludes,
+      Boolean(recAnchor?.isManga)
+    );
+    return {
+      books: initialCached?.books || [],
+      exploreGenre: initialCached?.exploreGenre || (recAnchor?.isManga ? 'Manga' : 'Fiction'),
+      loading: !initialCached?.books?.length,
+    };
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    const seedTitle = recAnchor?.title || '';
+    const seedAuthor = recAnchor?.author || '';
+    const seedOlid = recAnchor?.olid || '';
+    const isMangaAnchor = Boolean(recAnchor?.isManga);
+    const excludeTitles = recExcludeKey ? recExcludeKey.split('||').filter(Boolean) : [];
+    const cached = getCachedPersonalizedRecommendations(seedTitle, excludeTitles, isMangaAnchor);
+    if (cached?.books?.length) {
+      setRecState({
+        books: cached.books,
+        exploreGenre: cached.exploreGenre || (isMangaAnchor ? 'Manga' : 'Fiction'),
+        loading: false,
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    setRecState((prev) => ({ ...prev, loading: prev.books.length === 0 }));
+
+    getPersonalizedRecommendations({
+      seedTitle,
+      seedAuthor,
+      seedOlid,
+      isManga: isMangaAnchor,
+      excludeTitles,
+      limit: 4,
+    }).then((data) => {
+      if (cancelled) return;
+      setRecState({
+        books: Array.isArray(data?.books) ? data.books : [],
+        exploreGenre: data?.exploreGenre || (isMangaAnchor ? 'Manga' : 'Fiction'),
+        loading: false,
+      });
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [recAnchor?.title, recAnchor?.author, recAnchor?.olid, recAnchor?.isManga, recExcludeKey]);
 
   const handleSelectGenre = (pill) => {
     if (!pill.slug) {
@@ -657,11 +843,12 @@ export default function Browse() {
             topSixBooks.map((book, idx) => {
               const meta = TRENDING_META[idx % TRENDING_META.length];
               const saved = isSaved(book.olid, book.title);
-              const genreTag = activeSlug
-                ? GENRE_PILLS.find((g) => g.slug === activeSlug)?.label || meta.genre
-                : book.isManga
+              const displayRating = Number(book.rating || 4.3).toFixed(1);
+              const genreTag = book.isManga
                 ? 'Manga'
-                : meta.genre;
+                : book.genre ||
+                  GENRE_PILLS.find((g) => g.slug === activeSlug)?.label ||
+                  'Fiction';
 
               return (
                 <div
@@ -700,7 +887,7 @@ export default function Browse() {
                       className={`absolute top-2.5 right-2.5 z-20 w-7 h-7 rounded-full bg-white/90 backdrop-blur-xs border border-[#e7e1d8] flex items-center justify-center transition-all cursor-pointer ${
                         saved
                           ? 'opacity-100 text-[#b4471f]'
-                          : 'opacity-0 group-hover:opacity-100 text-[#1f1a16] hover:text-[#b4471f]'
+                          : 'opacity-100 md:opacity-0 md:group-hover:opacity-100 text-[#1f1a16] hover:text-[#b4471f]'
                       }`}
                     >
                       <span
@@ -741,16 +928,10 @@ export default function Browse() {
                         className="font-semibold text-[#1f1a16]"
                         style={{ fontFamily: "'JetBrains Mono', monospace" }}
                       >
-                        {meta.rating}
-                      </span>
-                      <span
-                        className="text-[#6f655b] text-[11px]"
-                        style={{ fontFamily: "'JetBrains Mono', monospace" }}
-                      >
-                        ({meta.reviews})
+                        {displayRating}
                       </span>
                       <span className="text-[#6f655b]">·</span>
-                      <span className="bg-[#efeae2] text-[#6f655b] px-2 py-0.5 rounded text-[11px] font-medium">
+                      <span className="bg-[#efeae2] text-[#6f655b] px-2 py-0.5 rounded text-[11px] font-medium truncate max-w-[115px]">
                         {genreTag}
                       </span>
                     </div>
@@ -769,11 +950,13 @@ export default function Browse() {
         {!isLoading && remainingBooks.length > 0 && (
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-5 pt-4">
             {remainingBooks.slice(0, 12).map((book, idx) => {
-              const meta = TRENDING_META[(idx + 2) % TRENDING_META.length];
               const saved = isSaved(book.olid, book.title);
-              const genreTag =
-                GENRE_PILLS.find((g) => g.slug === activeSlug)?.label ||
-                (book.isManga ? 'Manga' : meta.genre);
+              const displayRating = Number(book.rating || 4.2).toFixed(1);
+              const genreTag = book.isManga
+                ? 'Manga'
+                : book.genre ||
+                  GENRE_PILLS.find((g) => g.slug === activeSlug)?.label ||
+                  'Fiction';
 
               return (
                 <div
@@ -801,7 +984,7 @@ export default function Browse() {
                       className={`absolute top-2.5 right-2.5 z-20 w-7 h-7 rounded-full bg-white/90 backdrop-blur-xs border border-[#e7e1d8] flex items-center justify-center transition-all cursor-pointer ${
                         saved
                           ? 'opacity-100 text-[#b4471f]'
-                          : 'opacity-0 group-hover:opacity-100 text-[#1f1a16] hover:text-[#b4471f]'
+                          : 'opacity-100 md:opacity-0 md:group-hover:opacity-100 text-[#1f1a16] hover:text-[#b4471f]'
                       }`}
                     >
                       <span
@@ -826,10 +1009,10 @@ export default function Browse() {
                       className="font-semibold text-[#1f1a16]"
                       style={{ fontFamily: "'JetBrains Mono', monospace" }}
                     >
-                      {meta.rating}
+                      {displayRating}
                     </span>
                     <span className="text-[#6f655b]">·</span>
-                    <span className="bg-[#efeae2] text-[#6f655b] px-2 py-0.5 rounded text-[10.5px] font-medium">
+                    <span className="bg-[#efeae2] text-[#6f655b] px-2 py-0.5 rounded text-[10.5px] font-medium truncate max-w-[115px]">
                       {genreTag}
                     </span>
                   </div>
@@ -842,17 +1025,20 @@ export default function Browse() {
 
       {/* 4. BOTTOM TWO SIDE-BY-SIDE CARDS: "Because you read [last book]" & "Authors to follow" */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 pt-3">
-        {/* Left Card: Because you read [last book] */}
+        {/* Left Card: Because you read [anchor book] / Recommended to Start With */}
         <div className="bg-white border border-[#e7e1d8] rounded-2xl p-6 shadow-2xs flex flex-col justify-between">
           <div className="flex items-center justify-between gap-4 mb-4">
             <h3
               className="text-[18px] md:text-[20px] font-semibold text-[#1f1a16] truncate"
               style={{ fontFamily: "'Fraunces', Georgia, serif" }}
+              title={recAnchor?.title ? `Because you read ${recAnchor.title}` : 'Recommended to Start With'}
             >
-              Because you read {lastReadTitle}
+              {recAnchor?.title ? `Because you read ${recAnchor.title}` : 'Recommended to Start With'}
             </h3>
             <button
-              onClick={() => handleSelectGenre(GENRE_PILLS[1])}
+              onClick={() =>
+                navigate(`/explore?genre=${encodeURIComponent(recState.exploreGenre || 'Fiction')}`)
+              }
               className="text-[12.5px] font-semibold text-[#b4471f] hover:underline shrink-0 cursor-pointer"
             >
               See all
@@ -860,63 +1046,83 @@ export default function Browse() {
           </div>
 
           <div className="divide-y divide-[#e7e1d8]/70">
-            {BECAUSE_YOU_READ_LIST.map((item, idx) => (
-              <div
-                key={item.rank}
-                onClick={() =>
-                  navigate(
-                    buildBookDetailUrl({
-                      title: item.title,
-                      author: item.author,
-                      olid: item.olid,
-                    })
-                  )
-                }
-                className="py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-4 hover:bg-[#faf8f5] -mx-2 px-2 rounded-xl transition-colors cursor-pointer group"
-              >
-                <div className="flex items-center gap-3.5 min-w-0">
-                  <span
-                    className="text-[11px] text-[#6f655b] w-5 shrink-0"
-                    style={{ fontFamily: "'JetBrains Mono', monospace" }}
+            {recState.loading && recState.books.length === 0
+              ? [1, 2, 3, 4].map((n) => (
+                  <div
+                    key={n}
+                    className="py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-4 animate-pulse"
                   >
-                    {item.rank}
-                  </span>
-
-                  <div className="w-10 h-14 rounded-[4px] overflow-hidden shadow-xs border border-[#e7e1d8] shrink-0">
-                    <ExploreBookCover
-                      title={item.title}
-                      author=""
-                      coverUrl={item.coverUrl}
-                      compact
-                      paletteIndex={idx + 2}
-                      customPalette={item.palette}
-                    />
+                    <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                      <span
+                        className="text-[11px] text-[#6f655b]/50 w-5 shrink-0"
+                        style={{ fontFamily: "'JetBrains Mono', monospace" }}
+                      >
+                        {String(n).padStart(2, '0')}
+                      </span>
+                      <div className="w-10 h-14 rounded-[4px] bg-[#efeae2] shrink-0" />
+                      <div className="min-w-0 flex-1 space-y-2">
+                        <div className="h-3.5 bg-[#efeae2] rounded w-3/5" />
+                        <div className="h-2.5 bg-[#f4f0ea] rounded w-2/5" />
+                      </div>
+                    </div>
+                    <div className="w-7 h-6 bg-[#f4f0ea] rounded shrink-0" />
                   </div>
-
-                  <div className="min-w-0">
-                    <h4
-                      className="text-[14.5px] font-semibold text-[#1f1a16] group-hover:text-[#b4471f] transition-colors truncate"
-                      style={{ fontFamily: "'Fraunces', Georgia, serif" }}
+                ))
+              : recState.books.map((item, idx) => {
+                  const rankLabel = String(idx + 1).padStart(2, '0');
+                  const ratingText = Number(item.rating || 4.2).toFixed(1);
+                  return (
+                    <div
+                      key={item.olid || `${item.title}-${idx}`}
+                      onClick={() => navigate(buildBookDetailUrl(item))}
+                      onMouseEnter={() => prefetchBookOnHover(item)}
+                      onMouseLeave={() => cancelBookHoverPrefetch()}
+                      className="py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-4 hover:bg-[#faf8f5] -mx-2 px-2 rounded-xl transition-colors cursor-pointer group"
                     >
-                      {item.title}
-                    </h4>
-                    <p className="text-[12px] text-[#6f655b] truncate mt-0.5">
-                      {item.author} · {item.year}
-                    </p>
-                  </div>
-                </div>
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <span
+                          className="text-[11px] text-[#6f655b] w-5 shrink-0"
+                          style={{ fontFamily: "'JetBrains Mono', monospace" }}
+                        >
+                          {rankLabel}
+                        </span>
 
-                <div className="flex flex-col items-end shrink-0">
-                  <span className="text-[#d08a1a] text-[11px] leading-none">★</span>
-                  <span
-                    className="text-[12.5px] font-semibold text-[#1f1a16] mt-0.5"
-                    style={{ fontFamily: "'JetBrains Mono', monospace" }}
-                  >
-                    {item.rating}
-                  </span>
-                </div>
-              </div>
-            ))}
+                        <div className="w-10 h-14 rounded-[4px] overflow-hidden shadow-xs border border-[#e7e1d8] shrink-0">
+                          <ExploreBookCover
+                            title={item.title}
+                            author=""
+                            coverUrl={item.coverUrl}
+                            compact
+                            paletteIndex={idx + 2}
+                          />
+                        </div>
+
+                        <div className="min-w-0">
+                          <h4
+                            className="text-[14.5px] font-semibold text-[#1f1a16] group-hover:text-[#b4471f] transition-colors truncate"
+                            style={{ fontFamily: "'Fraunces', Georgia, serif" }}
+                          >
+                            {item.title}
+                          </h4>
+                          <p className="text-[12px] text-[#6f655b] truncate mt-0.5">
+                            {item.author}
+                            {item.firstPublishYear ? ` · ${item.firstPublishYear}` : ''}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-col items-end shrink-0">
+                        <span className="text-[#d08a1a] text-[11px] leading-none">★</span>
+                        <span
+                          className="text-[12.5px] font-semibold text-[#1f1a16] mt-0.5"
+                          style={{ fontFamily: "'JetBrains Mono', monospace" }}
+                        >
+                          {ratingText}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
           </div>
         </div>
 

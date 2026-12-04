@@ -1,10 +1,8 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { resolveImageUrl } from '../components/BookCover';
-import GoogleUserMenu from '../components/GoogleUserMenu';
-import { useAuth } from '../context/AuthContext';
 import { useLibrary, getLocalDateKey } from '../context/LibraryContext';
-import { buildBookDetailUrl } from '../utils/mangaDetection';
+import { buildBookDetailUrl, buildDirectResumeUrl } from '../utils/mangaDetection';
 import { searchBooks } from '../services/api';
 
 // ---------------------------------------------------------------------------
@@ -607,7 +605,6 @@ function LibraryBookCover({ book, size = 'normal', dynamicCovers = {} }) {
 
 export default function Library() {
   const navigate = useNavigate();
-  const { user } = useAuth();
   const {
     savedBooks,
     readingBooks,
@@ -704,23 +701,15 @@ export default function Library() {
     return [...byKey.values()];
   };
 
-  // Reset local transient overrides whenever active Gmail user changes
-  useEffect(() => {
-    setExtraWant([]);
-    setExtraReading([]);
-    setExtraCompleted([]);
-    setRemovedIds([]);
-  }, [user?.id]);
-
   const wantToReadList = useMemo(
     () =>
       mergeShelf(
         savedBooks,
         extraWant,
-        user ? [] : DEFAULT_WANT_TO_READ,
+        [],
         'want'
       ),
-    [savedBooks, extraWant, removedIds, user]
+    [savedBooks, extraWant, removedIds]
   );
 
   const currentlyReadingList = useMemo(
@@ -728,16 +717,12 @@ export default function Library() {
       mergeShelf(
         readingBooks,
         extraReading,
-        user ? [] : DEFAULT_CURRENTLY_READING,
+        [],
         'reading'
       )
-        .filter((b) =>
-          user
-            ? (Number(b?.pagesRead) || Number(b?.currentPage) || 0) >= 1
-            : (Number(b?.pagesRead) || Number(b?.currentPage) || 0) > 5
-        )
-        .slice(0, user ? 12 : 3),
-    [readingBooks, extraReading, removedIds, user]
+        .filter((b) => (Number(b?.pagesRead) || Number(b?.currentPage) || 0) >= 1)
+        .slice(0, 12),
+    [readingBooks, extraReading, removedIds]
   );
 
   const completedList = useMemo(
@@ -745,10 +730,10 @@ export default function Library() {
       mergeShelf(
         completedBooks,
         extraCompleted,
-        user ? [] : DEFAULT_COMPLETED,
+        [],
         'completed'
       ),
-    [completedBooks, extraCompleted, removedIds, user]
+    [completedBooks, extraCompleted, removedIds]
   );
 
   // Automatically look up real covers for any user-saved books in localStorage that lacked a coverUrl
@@ -927,9 +912,7 @@ export default function Library() {
   }, [readingBooks, completedBooks, chapterProgress]);
 
   // Featured currently reading book (strictly real when signed into Gmail)
-  const featuredReading = user
-    ? currentlyReadingList[0] || null
-    : currentlyReadingList[0] || DEFAULT_CURRENTLY_READING[0];
+  const featuredReading = currentlyReadingList[0] || null;
   const featuredPct = featuredReading?.progress || 0;
   const featuredTotalPages = featuredReading?.totalPages || featuredReading?.pages || 300;
   const featuredCurrentPage =
@@ -997,16 +980,11 @@ export default function Library() {
   const handleMarkFeaturedFinished = () => {
     if (!featuredReading) return;
     const key = (featuredReading.olid || featuredReading.title).toLowerCase();
-    updateProgress(featuredReading, 100, 100);
-    setExtraCompleted((prev) => [
-      {
-        ...featuredReading,
-        progress: 100,
-        addedLabel: 'Finished today',
-        addedOrder: -1,
-      },
-      ...prev.filter((b) => (b.olid || b.title).toLowerCase() !== key),
-    ]);
+    if (moveBookToShelf) {
+      moveBookToShelf(featuredReading, 'completed');
+    } else {
+      updateProgress(featuredReading, 100, 100);
+    }
     setExtraReading((prev) =>
       prev.filter((b) => (b.olid || b.title).toLowerCase() !== key)
     );
@@ -1025,7 +1003,7 @@ export default function Library() {
     setExtraCompleted((prev) => prev.filter((b) => (b.olid || b.title).toLowerCase() !== key));
 
     if (targetShelf === 'remove') {
-      if (!user) setRemovedIds((prev) => [...prev, key]);
+      setRemovedIds((prev) => [...prev, key]);
       return;
     }
   };
@@ -1134,13 +1112,13 @@ export default function Library() {
           backgroundColor: 'var(--lib-bg)',
           borderColor: 'var(--lib-border)',
         }}
-        className="lib-sticky-topbar fixed top-0 left-0 md:left-[260px] right-0 h-16 z-40 border-b px-4 sm:px-6 md:px-10 flex items-center justify-between gap-4"
+        className="lib-sticky-topbar fixed top-0 left-0 md:left-[260px] right-0 h-16 z-40 border-b px-3 sm:px-6 md:px-10 flex items-center justify-between gap-2 sm:gap-4"
       >
         {/* Search Input with ⌘K hint */}
-        <div className="relative flex-1 max-w-md">
+        <div className="relative flex-1 min-w-0 max-w-md">
           <span
             style={{ color: 'var(--lib-faint)' }}
-            className="material-symbols-outlined text-[18px] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+            className="material-symbols-outlined text-[18px] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
           >
             search
           </span>
@@ -1149,13 +1127,13 @@ export default function Library() {
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search your library…"
+            placeholder="Search library…"
             style={{
               backgroundColor: 'var(--lib-card)',
               borderColor: 'var(--lib-border)',
               color: 'var(--lib-text)',
             }}
-            className="lib-focus w-full rounded-lg border pl-10 pr-14 py-1.5 text-[13.5px] placeholder:text-[var(--lib-faint)] outline-none"
+            className="lib-focus w-full min-w-0 rounded-full sm:rounded-lg border pl-9 pr-3 sm:pr-14 py-1.5 text-[13px] sm:text-[13.5px] placeholder:text-[var(--lib-faint)] outline-none"
           />
           <kbd
             style={{
@@ -1164,18 +1142,18 @@ export default function Library() {
               color: 'var(--lib-muted)',
               fontFamily: "'JetBrains Mono', monospace",
             }}
-            className="absolute right-2.5 top-1/2 -translate-y-1/2 px-1.5 py-0.5 text-[10.5px] rounded border pointer-events-none"
+            className="hidden sm:inline-block absolute right-2.5 top-1/2 -translate-y-1/2 px-1.5 py-0.5 text-[10.5px] rounded border pointer-events-none"
           >
             ⌘K
           </kbd>
         </div>
 
-        {/* Right Actions: Notifications Bell + Google Account Menu */}
-        <div className="flex items-center gap-2.5">
-          {/* Notifications Bell with Unread Dot */}
+        {/* Right Action */}
+        <div className="hidden sm:flex items-center gap-2 shrink-0">
           <button
             type="button"
-            aria-label="Notifications"
+            onClick={() => navigate('/explore')}
+            aria-label="Explore Catalog"
             style={{
               backgroundColor: 'var(--lib-card)',
               borderColor: 'var(--lib-border)',
@@ -1183,13 +1161,8 @@ export default function Library() {
             }}
             className="lib-focus relative w-9 h-9 rounded-lg border flex items-center justify-center hover:text-[var(--lib-text)] cursor-pointer"
           >
-            <span className="material-symbols-outlined text-[19px]">notifications</span>
-            <span
-              style={{ backgroundColor: 'var(--lib-accent)' }}
-              className="absolute top-2 right-2 w-2 h-2 rounded-full"
-            />
+            <span className="material-symbols-outlined text-[19px]">explore</span>
           </button>
-          <GoogleUserMenu variant="header" />
         </div>
       </header>
 
@@ -1211,12 +1184,6 @@ export default function Library() {
               <span>
                 {totalBooksSaved} {totalBooksSaved === 1 ? 'book' : 'books'} saved · {finishedCount} finished in {currentYear}
               </span>
-              {user && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 px-2.5 py-0.5 text-[11.5px] font-medium">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
-                  Synced to {user.email}
-                </span>
-              )}
             </p>
           </div>
 
@@ -1231,8 +1198,8 @@ export default function Library() {
           </button>
         </div>
 
-        {/* 2. STATS ROW (4 equal cards, wrap to 2x2 on tablet) */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {/* 2. STATS ROW (2x2 on phone/tablet, 4 equal cards on desktop) */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
           {/* Card 1: Books saved */}
           <div
             style={{
@@ -1322,15 +1289,13 @@ export default function Library() {
               style={{ fontFamily: "'Fraunces', Georgia, serif" }}
               className="lib-tabular text-[28px] font-semibold leading-none mt-1"
             >
-              {user ? totalPagesReadReal.toLocaleString() : (totalPagesReadReal || 3120).toLocaleString()}
+              {totalPagesReadReal.toLocaleString()}
             </p>
             <p
               style={{ color: 'var(--lib-faint)' }}
               className="lib-tabular text-[11.5px]"
             >
-              {user
-                ? `~${Math.max(0, Math.round(totalPagesReadReal / 45))} hours`
-                : '~52 hours'}
+              {`~${Math.max(0, Math.round(totalPagesReadReal / 45))} hours`}
             </p>
           </div>
 
@@ -1498,7 +1463,9 @@ export default function Library() {
                   <div className="flex flex-wrap items-center gap-2.5 mt-5">
                     <button
                       type="button"
-                      onClick={() => navigate(buildBookDetailUrl(featuredReading))}
+                      onClick={() =>
+                        navigate(buildDirectResumeUrl(featuredReading) || buildBookDetailUrl(featuredReading))
+                      }
                       style={{
                         backgroundColor: 'var(--lib-accent)',
                         color: '#ffffff',
@@ -1545,9 +1512,7 @@ export default function Library() {
                   Start reading your first book
                 </h2>
                 <p style={{ color: 'var(--lib-muted)' }} className="text-[13.5px] max-w-md">
-                  Every book you save or read is automatically tied to{' '}
-                  <span className="font-semibold text-[var(--lib-text)]">{user?.email}</span>,
-                  including your exact page number.
+                  Every book you save or read shows up here, including your exact page number.
                 </p>
                 <button
                   type="button"

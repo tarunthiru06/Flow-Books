@@ -7,7 +7,7 @@ import { buildBookDetailUrl } from '../utils/mangaDetection';
 import { getBooksByCategory, prefetchBookOnHover, cancelBookHoverPrefetch } from '../services/api';
 import { useNavigate } from 'react-router-dom';
 
-export default function BookRow({ title, categorySlug, seeAllLink = '/explore' }) {
+export default function BookRow({ title, categorySlug, seeAllLink = '/explore', subtitle = '' }) {
   const [books, setBooks] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const rowRef = useRef(null);
@@ -22,8 +22,10 @@ export default function BookRow({ title, categorySlug, seeAllLink = '/explore' }
     const fetchBooks = async () => {
       setIsLoading(true);
       try {
-        const results = await getBooksByCategory(categorySlug, 12);
+        const results = await getBooksByCategory(categorySlug, 18);
         setBooks(results || []);
+        setCurrentPage(1);
+        if (rowRef.current) rowRef.current.scrollLeft = 0;
       } catch (error) {
         console.error("Failed to fetch row books", error);
         setBooks([]);
@@ -34,48 +36,65 @@ export default function BookRow({ title, categorySlug, seeAllLink = '/explore' }
   }, [categorySlug]);
 
   useEffect(() => {
-    const handleResize = () => {
-      if (rowRef.current && books.length > 0) {
-        const containerWidth = rowRef.current.clientWidth;
-        const scrollWidth = rowRef.current.scrollWidth;
-        const pages = Math.max(1, Math.ceil(scrollWidth / containerWidth));
-        setTotalPages(pages);
+    const updatePagination = () => {
+      if (!rowRef.current || books.length === 0) return;
+      const containerWidth = rowRef.current.clientWidth;
+      const scrollWidth = rowRef.current.scrollWidth;
+      const maxScroll = Math.max(0, scrollWidth - containerWidth);
+      if (maxScroll <= 12 || containerWidth <= 0) {
+        setTotalPages(1);
+        setCurrentPage(1);
+        return;
       }
+      const rawPages = scrollWidth / containerWidth;
+      const pages = rawPages > 2.35 ? Math.ceil(rawPages - 0.35) : 2;
+      setTotalPages(pages);
+      const progress = Math.min(1, Math.max(0, rowRef.current.scrollLeft / maxScroll));
+      setCurrentPage(Math.min(pages, Math.max(1, Math.round(progress * (pages - 1)) + 1)));
     };
     
     // Initial calculate after render
+    let timer = null;
     if (!isLoading && books.length > 0) {
-      setTimeout(handleResize, 100);
+      timer = setTimeout(updatePagination, 80);
     }
     
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
+    window.addEventListener('resize', updatePagination);
+    return () => {
+      if (timer) clearTimeout(timer);
+      window.removeEventListener('resize', updatePagination);
+    };
   }, [books, isLoading]);
 
   const handleScroll = () => {
-    if (rowRef.current && totalPages > 1) {
-      const scrollLeft = rowRef.current.scrollLeft;
-      const containerWidth = rowRef.current.clientWidth;
-      // Calculate current page based on how far we've scrolled
-      const newPage = Math.min(totalPages, Math.max(1, Math.round(scrollLeft / containerWidth) + 1));
-      if (newPage !== currentPage) {
-        setCurrentPage(newPage);
-      }
+    if (!rowRef.current || totalPages <= 1) return;
+    const maxScroll = rowRef.current.scrollWidth - rowRef.current.clientWidth;
+    if (maxScroll <= 12) {
+      if (currentPage !== 1) setCurrentPage(1);
+      return;
     }
+    const progress = Math.min(1, Math.max(0, rowRef.current.scrollLeft / maxScroll));
+    const newPage = Math.min(totalPages, Math.max(1, Math.round(progress * (totalPages - 1)) + 1));
+    if (newPage !== currentPage) {
+      setCurrentPage(newPage);
+    }
+  };
+
+  const scrollToPage = (targetPage) => {
+    if (!rowRef.current || totalPages <= 1) return;
+    const clamped = Math.min(totalPages, Math.max(1, targetPage));
+    const maxScroll = Math.max(0, rowRef.current.scrollWidth - rowRef.current.clientWidth);
+    const targetLeft = ((clamped - 1) / (totalPages - 1)) * maxScroll;
+    setCurrentPage(clamped);
+    rowRef.current.scrollTo({ left: targetLeft, behavior: 'smooth' });
   };
 
   const scrollLeft = () => {
-    if (rowRef.current) {
-      const containerWidth = rowRef.current.clientWidth;
-      rowRef.current.scrollBy({ left: -containerWidth, behavior: 'smooth' });
-    }
+    scrollToPage(currentPage - 1);
   };
 
   const scrollRight = () => {
-    if (rowRef.current) {
-      const containerWidth = rowRef.current.clientWidth;
-      rowRef.current.scrollBy({ left: containerWidth, behavior: 'smooth' });
-    }
+    scrollToPage(currentPage + 1);
   };
 
   // Hide any row with fewer than 6 books instead of showing a half-empty shelf
@@ -86,7 +105,12 @@ export default function BookRow({ title, categorySlug, seeAllLink = '/explore' }
   return (
     <div className="flex flex-col gap-4 w-full pt-2 min-w-0">
       <div className="flex items-end justify-between px-1">
-        <h2 className="font-headline-lg-mobile md:font-headline-lg text-headline-lg-mobile md:text-headline-lg text-on-surface">{title}</h2>
+        <div className="min-w-0">
+          <h2 className="font-headline-lg-mobile md:font-headline-lg text-headline-lg-mobile md:text-headline-lg text-on-surface">{title}</h2>
+          {subtitle && (
+            <p className="text-[11.5px] sm:text-[12.5px] text-on-surface-variant mt-0.5">{subtitle}</p>
+          )}
+        </div>
         
         <div className="flex items-center gap-6">
           <div className="hidden md:flex items-center gap-3 text-on-surface-variant font-label-sm">
@@ -141,7 +165,7 @@ export default function BookRow({ title, categorySlug, seeAllLink = '/explore' }
                 onClick={() => {
                   navigate(buildBookDetailUrl(book, categorySlug));
                 }}
-                className="flex flex-col gap-2 group min-w-[155px] w-[155px] md:min-w-[180px] md:w-[180px] cursor-pointer snap-start shrink-0"
+                className="flex flex-col gap-2 group min-w-[138px] w-[138px] sm:min-w-[155px] sm:w-[155px] md:min-w-[180px] md:w-[180px] cursor-pointer snap-start shrink-0"
               >
                 <div className="relative w-full aspect-[2/3] rounded-lg bg-surface-container overflow-hidden shadow-sm group-hover:shadow-lg group-hover:-translate-y-1 transition-all duration-300 border border-outline-variant/15">
                   <button
@@ -154,7 +178,7 @@ export default function BookRow({ title, categorySlug, seeAllLink = '/explore' }
                     className={`absolute top-2 right-2 w-8 h-8 rounded-full bg-surface-container-lowest/90 backdrop-blur-sm border border-outline-variant/30 flex items-center justify-center z-10 shadow-xs transition-all cursor-pointer ${
                       saved
                         ? 'opacity-100 text-primary'
-                        : 'opacity-0 group-hover:opacity-100 text-on-surface-variant hover:text-primary'
+                        : 'opacity-100 md:opacity-0 md:group-hover:opacity-100 text-on-surface-variant hover:text-primary'
                     }`}
                   >
                     <span
@@ -180,11 +204,21 @@ export default function BookRow({ title, categorySlug, seeAllLink = '/explore' }
                     {book.author}
                   </span>
                   <div className="flex items-center gap-1 text-[11px] text-primary mt-0.5">
-                    <span className="material-symbols-outlined text-[13px]" style={{ fontVariationSettings: "'FILL' 1" }}>star</span>
-                    <span className="font-semibold">4.8</span>
-                    <span className="text-on-surface-variant text-[10.5px] truncate">
-                      • {book.firstPublishYear || 'Free'}
-                    </span>
+                    {book.rating ? (
+                      <>
+                        <span className="material-symbols-outlined text-[13px]" style={{ fontVariationSettings: "'FILL' 1" }}>star</span>
+                        <span className="font-semibold">{Number(book.rating).toFixed(1)}</span>
+                        {book.firstPublishYear && (
+                          <span className="text-on-surface-variant text-[10.5px] truncate">
+                            • {book.firstPublishYear}
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <span className="text-on-surface-variant text-[11px] truncate">
+                        {book.firstPublishYear || 'Free'}
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
