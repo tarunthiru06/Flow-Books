@@ -17,20 +17,20 @@
 
 ---
 
-## 🎬 Demo
+##  Demo
 
 <!-- DEMO VIDEO: replace the line below with a YouTube link or drag-and-drop an .mp4 here -->
 > 🎥 Demo video coming soon.
 
 ---
 
-## 📖 About
+##  About
 
 **Folio Books** is a full-stack web reader that lets you search, discover, and read free English books and manga in one clean interface. It solves the usual dead-link problem by verifying every book live on Internet Archive (or Project Gutenberg) and every manga series on MangaDex before you open it.
 
 ---
 
-## 📑 Table of Contents
+##  Table of Contents
 
 - [Demo](#-demo)
 - [About](#-about)
@@ -48,7 +48,7 @@
 
 ---
 
-## ✨ Features
+##  Features
 
 ### Reader
 - **0ms Page Flips:** Rolling off-screen canvas pre-renderer keeps the next 8 pages painted in RAM for zero-lag turns.
@@ -75,7 +75,7 @@
 
 ---
 
-## 🧱 Tech Stack
+##  Tech Stack
 
 | Layer | Technologies |
 | --- | --- |
@@ -86,7 +86,7 @@
 
 ---
 
-## 🏗️ How It Works
+##  How It Works
 
 ```mermaid
 flowchart LR
@@ -101,7 +101,7 @@ flowchart LR
 
 ---
 
-## 🚀 Quick Start
+##  Quick Start
 
 ### Prerequisites
 - **Node.js 18+** and **npm** <!-- TODO: Pin exact Node version in package.json engines if needed -->
@@ -137,7 +137,7 @@ flowchart LR
 
 ---
 
-## 🔑 Environment Variables
+##  Environment Variables
 
 <details>
 <summary>View all variables from <code>backend/.env.example</code></summary>
@@ -153,7 +153,7 @@ flowchart LR
 
 ---
 
-## 📁 Project Structure
+##  Project Structure
 
 <details>
 <summary>View project folder tree</summary>
@@ -188,7 +188,7 @@ Folio-Books/
 
 ---
 
-## 🖼️ Screenshots
+##  Screenshots
 
 | Reader (2-Page & Sepia) | Explore & Trending |
 | :---: | :---: |
@@ -200,7 +200,7 @@ Folio-Books/
 
 ---
 
-## 🗺️ Roadmap
+##  Roadmap
 
 - [ ] **In-Reader Table of Contents:** Auto-detect PDF chapter bookmarks (`pdf.getOutline()`) for one-click chapter jumping.
 - [ ] **Offline Reading Cache:** Temporary browser `IndexedDB` cache for instant `0.2s` re-opening of Currently Reading books.
@@ -210,7 +210,7 @@ Folio-Books/
 
 ---
 
-## 🤝 Contributing
+##  Contributing
 
 1. **Fork** the repository.
 2. **Create a branch** for your change (`git checkout -b feat/your-feature`).
@@ -219,13 +219,13 @@ Folio-Books/
 
 ---
 
-## 📄 License
+##  License
 
 This project is licensed under the **MIT License** — see the [LICENSE](LICENSE) file for details.
 
 ---
 
-## 👤 Author
+##  Author
 
 **Tarun**
 
