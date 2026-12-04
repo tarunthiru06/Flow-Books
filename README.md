@@ -1,7 +1,6 @@
 <div align="center">
 
-<!-- TODO: Add your banner image at docs/banner.png -->
-<img src="docs/banner.png" alt="Folio Books Banner" width="720" />
+<img src="docs/banner.png" alt="Folio Books Banner" width="760" />
 
 # Folio Books
 
