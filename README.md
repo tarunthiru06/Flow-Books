@@ -210,15 +210,20 @@ Folio-Books/
 ---
 ##  Screenshots(mobile)
 
-| Reader | Explore & Trending |
+| Reader | Explore  |
 | :---: | :---: |
-| [Reader Screenshot](<img width="752" height="1600" alt="reader" src="https://github.com/user-attachments/assets/6520edd9-0fef-44d6-b18d-8613c456cae4" />
-) | ![Explore Screenshot](<img width="752" height="1600" alt="expl1" src="https://github.com/user-attachments/assets/c3782376-9940-4d44-ab1f-140eb96e0bd4" />
-) |
+| (<img width="752" height="1600" alt="reader" src="https://github.com/user-attachments/assets/6520edd9-0fef-44d6-b18d-8613c456cae4" />
+) | (<img width="752" height="1600" alt="expl1" src="https://github.com/user-attachments/assets/c3782376-9940-4d44-ab1f-140eb96e0bd4" />
+) | <img width="752" height="1600" alt="exp2" src="https://github.com/user-attachments/assets/a8263121-dee3-4460-8850-707aa5747428" />
+
 
 | Personalized Recommendations | AI Scholar (Folio Concierge) |
 | :---: | :---: |
-| ![Explore Recommendations Screenshot](docs/explore-recommendations.png) | ![AI Scholar Screenshot](docs/ai.png) |
+| ![Explore Recommendations Screenshot](<img width="752" height="1600" alt="exp3" src="https://github.com/user-attachments/assets/845bab38-cb5a-422d-892b-82117fc6c25f" />
+
+) | ![AI Scholar Screenshot](<img width="752" height="1600" alt="ai_sc" src="https://github.com/user-attachments/assets/2b1f986f-17c5-4b89-a7fb-27314161528e" />
+)
+) |
 
 
 ##  Roadmap
