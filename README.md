@@ -234,15 +234,6 @@ This project is licensed under the **MIT License** — see the [LICENSE](LICENSE
 
 ---
 
-##  Author
-
-**Tarun**
-
-- GitHub: [github.com/tarunthiru06](https://github.com/tarunthiru06)
-- LinkedIn: <!-- TODO: Add your LinkedIn profile URL --> ([https://linkedin.com/in/tarun-t)](https://www.linkedin.com/in/tarun-t-2265b5401/)
-
----
-
 <div align="center">
 
 ⭐ **Star this repo if you like it!**
