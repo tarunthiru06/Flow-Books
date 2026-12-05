@@ -208,6 +208,17 @@ Folio-Books/
 | ![Explore Recommendations Screenshot](docs/explore-recommendations.png) | ![AI Scholar Screenshot](docs/ai.png) |
 
 ---
+##  Screenshots(mobile)
+
+| Reader | Explore & Trending |
+| :---: | :---: |
+| ![Reader Screenshot](<img width="752" height="1600" alt="reader" src="https://github.com/user-attachments/assets/6520edd9-0fef-44d6-b18d-8613c456cae4" />
+) | ![Explore Screenshot](docs/explore.png) |
+
+| Personalized Recommendations | AI Scholar (Folio Concierge) |
+| :---: | :---: |
+| ![Explore Recommendations Screenshot](docs/explore-recommendations.png) | ![AI Scholar Screenshot](docs/ai.png) |
+
 
 ##  Roadmap
 
