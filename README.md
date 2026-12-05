@@ -20,7 +20,16 @@
 ##  Demo
 
 <!-- DEMO VIDEO: replace the line below with a YouTube link or drag-and-drop an .mp4 here -->
-> 🎥 Demo video coming soon.
+> 🎥 Demo video
+> 
+
+https://github.com/user-attachments/assets/ff8d149c-c45f-4afe-b312-0e209039316a
+
+
+
+
+
+
 
 ---
 
