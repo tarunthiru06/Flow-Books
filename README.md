@@ -209,7 +209,7 @@ Folio-Books/
 
 ---
 ##  Screenshots(mobile)
-|<img width="200"  alt="reader" src="https://github.com/user-attachments/assets/6a894eff-6990-4b84-b513-832fe7174488" />|<img width="200"  alt="expl1" src="https://github.com/user-attachments/assets/1833de4e-1405-404a-b768-92b20a614b43" />|<img width="752" height="1600" alt="exp3" src="https://github.com/user-attachments/assets/09b65d94-ad92-44f4-9b53-f317771f9543" />|<img width="752" height="1600" alt="ai_sc" src="https://github.com/user-attachments/assets/e2fedadc-f99e-4c6f-ab62-1da859968242" />
+|<img width="200"  alt="reader" src="https://github.com/user-attachments/assets/6a894eff-6990-4b84-b513-832fe7174488" />|<img width="200"  alt="expl1" src="https://github.com/user-attachments/assets/1833de4e-1405-404a-b768-92b20a614b43" />|<img width="200"  alt="exp3" src="https://github.com/user-attachments/assets/09b65d94-ad92-44f4-9b53-f317771f9543" />|<img width="200" alt="ai_sc" src="https://github.com/user-attachments/assets/e2fedadc-f99e-4c6f-ab62-1da859968242" />
 
 
 
