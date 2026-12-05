@@ -212,8 +212,9 @@ Folio-Books/
 
 | Reader | Explore & Trending |
 | :---: | :---: |
-| ![Reader Screenshot](<img width="752" height="1600" alt="reader" src="https://github.com/user-attachments/assets/6520edd9-0fef-44d6-b18d-8613c456cae4" />
-) | ![Explore Screenshot](docs/explore.png) |
+| [Reader Screenshot](<img width="752" height="1600" alt="reader" src="https://github.com/user-attachments/assets/6520edd9-0fef-44d6-b18d-8613c456cae4" />
+) | ![Explore Screenshot](<img width="752" height="1600" alt="expl1" src="https://github.com/user-attachments/assets/c3782376-9940-4d44-ab1f-140eb96e0bd4" />
+) |
 
 | Personalized Recommendations | AI Scholar (Folio Concierge) |
 | :---: | :---: |
