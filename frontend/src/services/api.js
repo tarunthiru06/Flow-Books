@@ -11,7 +11,7 @@ const aiSessionAvailabilityCache = new Map();
 const searchSessionAvailabilityCache = new Map();
 const exploreSessionAvailabilityCache = new Map();
 const inFlightAvailability = new Map();
-const MONTHLY_SHELF_URLS_KEY = 'folio_monthly_shelf_urls_v1';
+const MONTHLY_SHELF_URLS_KEY = 'flow_monthly_shelf_urls_v1';
 
 function getCurrentMonthKeyUtc() {
   const now = new Date();

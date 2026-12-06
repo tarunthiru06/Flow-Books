@@ -45,13 +45,13 @@ const PERSISTENT_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days for verified 
 const MAX_CANDIDATES_TO_INSPECT = 6;
 const TEXT_SAMPLE_BYTES = 12_000;
 const RESTRICTED_COLLECTIONS = new Set(['inlibrary', 'printdisabled', 'lendinglibrary']);
-const USER_AGENT = 'FolioBookExplorer/1.0 (book detection service)';
+const USER_AGENT = 'FlowBookExplorer/1.0 (book detection service)';
 const IS_SERVERLESS = Boolean(
   process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.VERCEL
 );
 // Use .cache extension so nodemon (which watches .js/.json by default) never restarts on cache writes
 const VERIFIED_CACHE_FILE = IS_SERVERLESS
-  ? path.join(os.tmpdir(), 'folio-data', 'verified-books.cache')
+  ? path.join(os.tmpdir(), 'flow-data', 'verified-books.cache')
   : path.join(__dirname, '../../data/verified-books.cache');
 
 // ---------------------------------------------------------------------------

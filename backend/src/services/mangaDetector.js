@@ -25,7 +25,7 @@ const MANGADEX = process.env.MANGADEX_API_URL || 'https://api.mangadex.org';
 const TIMEOUT_MS = 15_000;
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const MIN_CONFIDENCE = 0.6;
-const USER_AGENT = 'FolioBookExplorer/1.0 (manga detection service)';
+const USER_AGENT = 'FlowBookExplorer/1.0 (manga detection service)';
 
 const cache = new Map();
 

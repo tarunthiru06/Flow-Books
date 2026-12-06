@@ -1,6 +1,6 @@
 import { registerAiSessionBooks, clearAiSessionBooks } from './api';
 
-const AI_SCHOLAR_SESSION_KEY = 'folio_ai_scholar_session_v1';
+const AI_SCHOLAR_SESSION_KEY = 'flow_ai_scholar_session_v1';
 
 let memorySession = null;
 

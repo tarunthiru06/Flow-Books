@@ -86,7 +86,7 @@ const CURATED_COLLECTIONS = [
   },
 ];
 
-const REC_ANCHOR_STORAGE_KEY = 'folio_explore_rec_anchor_v1';
+const REC_ANCHOR_STORAGE_KEY = 'flow_explore_rec_anchor_v1';
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
@@ -298,7 +298,7 @@ export default function Browse() {
   const [trendingRange, setTrendingRange] = useState('week'); // 'week' | 'month' | 'all'
   const [followedAuthors, setFollowedAuthors] = useState(() => {
     try {
-      const raw = window.localStorage.getItem('folio_followed_authors');
+      const raw = window.localStorage.getItem('flow_followed_authors');
       return raw ? JSON.parse(raw) : [];
     } catch {
       return [];
@@ -309,7 +309,7 @@ export default function Browse() {
 
   useEffect(() => {
     try {
-      window.localStorage.setItem('folio_followed_authors', JSON.stringify(followedAuthors));
+      window.localStorage.setItem('flow_followed_authors', JSON.stringify(followedAuthors));
     } catch {
       // ignore storage errors
     }
@@ -376,7 +376,7 @@ export default function Browse() {
         isManga: Boolean(b.isManga),
         description:
           featuredDesc ||
-          `A top-rated ${b.genre || currentGenre || 'featured'} edition by ${b.author || 'an acclaimed author'}, verified and ready to read immediately on Folio.`,
+          `A top-rated ${b.genre || currentGenre || 'featured'} edition by ${b.author || 'an acclaimed author'}, verified and ready to read immediately on Flow.`,
         rating: Number(b.rating || 4.4).toFixed(1),
         ratingsCount: b.firstPublishYear ? `Published ${b.firstPublishYear}` : 'Verified Edition',
         pages: b.pageCount ? String(b.pageCount) : 'Full',
@@ -801,7 +801,7 @@ export default function Browse() {
             <p className="text-[13px] text-[#6f655b] mt-0.5">
               {activeSlug
                 ? `Most-opened English editions in this category`
-                : 'Most-opened books on Folio this week'}
+                : 'Most-opened books on Flow this week'}
             </p>
           </div>
 

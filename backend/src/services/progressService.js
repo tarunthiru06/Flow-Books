@@ -6,7 +6,7 @@ const IS_SERVERLESS = Boolean(
   process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.VERCEL
 );
 const progressFile = IS_SERVERLESS
-  ? path.join(os.tmpdir(), 'folio-data', 'progress.json')
+  ? path.join(os.tmpdir(), 'flow-data', 'progress.json')
   : path.join(__dirname, '../../data/progress.json');
 
 // Ensure data directory exists

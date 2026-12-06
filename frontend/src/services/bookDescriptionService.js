@@ -13,7 +13,7 @@
 const GOOGLE_BOOKS_API = 'https://www.googleapis.com/books/v1/volumes';
 const ITUNES_EBOOK_API = 'https://itunes.apple.com/search';
 const OPEN_LIBRARY_API = 'https://openlibrary.org';
-const SESSION_CACHE_KEY = 'folio_book_descriptions_v1';
+const SESSION_CACHE_KEY = 'flow_book_descriptions_v1';
 
 const memoryCache = new Map();
 const inFlightRequests = new Map();

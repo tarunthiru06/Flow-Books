@@ -1082,7 +1082,7 @@ export default function Reader() {
       >
         {/* Snapshot of the outgoing page being peeled away (Next) or uncovered (Prev) */}
         <div
-          className={isNext ? 'folio-peel-front-next w-full h-full' : 'folio-peel-hold-prev w-full h-full'}
+          className={isNext ? 'flow-peel-front-next w-full h-full' : 'flow-peel-hold-prev w-full h-full'}
         >
           {(type === 'pdf' || type === 'local-pdf') && (
             <canvas
@@ -1093,7 +1093,7 @@ export default function Reader() {
                   theme === 'dark'
                     ? 'invert(0.9) hue-rotate(180deg) contrast(1.2)'
                     : theme === 'sepia'
-                    ? 'url(#folio-sepia-paper)'
+                    ? 'url(#flow-sepia-paper)'
                     : 'none',
               }}
             />
@@ -1152,7 +1152,7 @@ export default function Reader() {
 
         {/* Soft cast shadow onto the underneath page ahead of the fold */}
         <div
-          className={isNext ? 'folio-curl-shadow-next' : 'folio-curl-shadow-prev'}
+          className={isNext ? 'flow-curl-shadow-next' : 'flow-curl-shadow-prev'}
           style={{
             position: 'absolute',
             top: 0,
@@ -1166,7 +1166,7 @@ export default function Reader() {
 
         {/* Cylindrical curled paper back-side rolling across the page */}
         <div
-          className={isNext ? 'folio-curl-flap-next' : 'folio-curl-flap-prev'}
+          className={isNext ? 'flow-curl-flap-next' : 'flow-curl-flap-prev'}
           style={{
             position: 'absolute',
             top: '-2%',
@@ -1186,53 +1186,53 @@ export default function Reader() {
   return (
     <div className={`fixed inset-0 z-[100] flex flex-col w-full h-full transition-colors duration-300 ${currentTheme.bg} ${currentTheme.text}`}>
       <style>{`
-        @keyframes folioPeelFrontNext {
+        @keyframes flowPeelFrontNext {
           0%   { clip-path: inset(0 0% 0 0); }
           100% { clip-path: inset(0 100% 0 0); }
         }
-        @keyframes folioCurlFlapNext {
+        @keyframes flowCurlFlapNext {
           0%   { left: 100%; transform: skewY(-2.5deg) scaleX(0.55); opacity: 0.95; }
           35%  { transform: skewY(-3.2deg) scaleX(1.05); opacity: 1; }
           88%  { opacity: 0.96; }
           100% { left: -16%; transform: skewY(-1deg) scaleX(0.7); opacity: 0; }
         }
-        @keyframes folioCurlShadowNext {
+        @keyframes flowCurlShadowNext {
           0%   { left: 86%; opacity: 0.25; }
           30%  { opacity: 0.9; }
           100% { left: -28%; opacity: 0; }
         }
-        @keyframes folioPeelHoldPrev {
+        @keyframes flowPeelHoldPrev {
           0%   { clip-path: inset(0 0 0 0%); }
           100% { clip-path: inset(0 0 0 100%); }
         }
-        @keyframes folioCurlFlapPrev {
+        @keyframes flowCurlFlapPrev {
           0%   { left: -15%; transform: skewY(2.5deg) scaleX(0.6); opacity: 0.85; }
           35%  { transform: skewY(3.2deg) scaleX(1.05); opacity: 1; }
           88%  { opacity: 0.96; }
           100% { left: 100%; transform: skewY(1deg) scaleX(0.7); opacity: 0; }
         }
-        @keyframes folioCurlShadowPrev {
+        @keyframes flowCurlShadowPrev {
           0%   { left: -2%; opacity: 0.4; }
           40%  { opacity: 0.9; }
           100% { left: 100%; opacity: 0; }
         }
-        .folio-peel-front-next {
-          animation: folioPeelFrontNext 500ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        .flow-peel-front-next {
+          animation: flowPeelFrontNext 500ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
         }
-        .folio-curl-flap-next {
-          animation: folioCurlFlapNext 500ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        .flow-curl-flap-next {
+          animation: flowCurlFlapNext 500ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
         }
-        .folio-curl-shadow-next {
-          animation: folioCurlShadowNext 500ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        .flow-curl-shadow-next {
+          animation: flowCurlShadowNext 500ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
         }
-        .folio-peel-hold-prev {
-          animation: folioPeelHoldPrev 500ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        .flow-peel-hold-prev {
+          animation: flowPeelHoldPrev 500ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
         }
-        .folio-curl-flap-prev {
-          animation: folioCurlFlapPrev 500ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        .flow-curl-flap-prev {
+          animation: flowCurlFlapPrev 500ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
         }
-        .folio-curl-shadow-prev {
-          animation: folioCurlShadowPrev 500ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        .flow-curl-shadow-prev {
+          animation: flowCurlShadowPrev 500ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
         }
       `}</style>
       
@@ -1505,7 +1505,7 @@ export default function Reader() {
               <div className="relative flex items-center justify-center w-full h-full">
                 <svg width="0" height="0" className="absolute pointer-events-none" aria-hidden="true">
                   <defs>
-                    <filter id="folio-sepia-paper" colorInterpolationFilters="sRGB">
+                    <filter id="flow-sepia-paper" colorInterpolationFilters="sRGB">
                       <feColorMatrix
                         type="matrix"
                         values="0.737 0 0 0 0.220  0 0.755 0 0 0.170  0 0 0.717 0 0.130  0 0 0 1 0"
@@ -1529,7 +1529,7 @@ export default function Reader() {
                         theme === 'dark'
                           ? 'invert(0.9) hue-rotate(180deg) contrast(1.2)'
                           : theme === 'sepia'
-                          ? 'url(#folio-sepia-paper)'
+                          ? 'url(#flow-sepia-paper)'
                           : 'none',
                     }}
                   />
@@ -1545,7 +1545,7 @@ export default function Reader() {
                             theme === 'dark'
                               ? 'invert(0.9) hue-rotate(180deg) contrast(1.2)'
                               : theme === 'sepia'
-                              ? 'url(#folio-sepia-paper)'
+                              ? 'url(#flow-sepia-paper)'
                               : 'none',
                         }}
                       />

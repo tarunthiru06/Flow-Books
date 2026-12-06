@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="docs/banner.png" alt="Folio Books Banner" width="760" />
+<img src="docs/banner-flow.png" alt="Flow Books Banner" width="760" />
 
-# Folio Books
+# Flow Books
 
 **Discover and read free books and manga online — live-verified, ad-free, and instant.**
 
@@ -35,7 +35,7 @@ https://github.com/user-attachments/assets/ff8d149c-c45f-4afe-b312-0e209039316a
 
 ##  About
 
-**Folio Books** is a full-stack web reader that lets you search, discover, and read free English books and manga in one clean interface. It solves the usual dead-link problem by verifying every book live on Internet Archive (or Project Gutenberg) and every manga series on MangaDex before you open it.
+**Flow Books** is a full-stack web reader that lets you search, discover, and read free English books and manga in one clean interface. It solves the usual dead-link problem by verifying every book live on Internet Archive (or Project Gutenberg) and every manga series on MangaDex before you open it.
 
 ---
 
@@ -72,7 +72,7 @@ https://github.com/user-attachments/assets/ff8d149c-c45f-4afe-b312-0e209039316a
 - **Curated Explore & Monthly Shelves:** Rotating monthly Home shelves and pure genre-filtered Explore pills backed by live Internet Archive PDFs.
 - **Smart Recommendations:** Stable 7-day / completed-book *"Because you read…"* card that matches Book → Book and Manga → Manga.
 
-### AI Scholar (Folio Concierge)
+### AI Scholar (Flow Concierge)
 - **Verified AI Recommendations:** Tool-calling reading guide that checks Internet Archive and MangaDex live before recommending any title.
 - **Bring Your Own Key:** Works with Google Gemini, Groq, OpenAI, or OpenRouter keys pasted right in the UI or configured on the server.
 - **Ephemeral Sessions:** Preserves chat and temporary book URLs while you preview/read a book and press Back, then resets cleanly when closed.
@@ -155,7 +155,7 @@ flowchart LR
 | --- | --- | --- |
 | `PORT` | No | Backend server port (defaults to `5000`). |
 | `AI_API_KEY` | No | Optional server-side API key for AI Scholar (Gemini, Groq, OpenAI, or OpenRouter). Users can also supply a key in the UI. |
-| `AI_INSTRUCTIONS_PATH` | No | Path to the Folio Concierge system prompt (`./src/prompts/folio-concierge.md`). |
+| `AI_INSTRUCTIONS_PATH` | No | Path to the Flow Concierge system prompt (`./src/prompts/flow-concierge.md`). |
 | `GOOGLE_CLIENT_ID` | No | Google OAuth 2.0 Web Client ID for optional Sign in with Google library sync. |
 
 </details>
@@ -173,7 +173,7 @@ Folio-Books/
 │   ├── src/
 │   │   ├── catalog/         # Curated Internet Archive metadata & genre pools (no stored PDF URLs)
 │   │   ├── controllers/     # Express route handlers for books, search, recommendations, and resolution
-│   │   ├── prompts/         # System instructions for Folio Concierge (AI Scholar)
+│   │   ├── prompts/         # System instructions for Flow Concierge (AI Scholar)
 │   │   ├── routes/          # API routes (/api/books, /api/progress, /api/auth)
 │   │   ├── services/        # Book/Manga detectors, Open Library, Internet Archive, Gutenberg, PDF cache, AI service
 │   │   └── index.js         # Express entry point & /api/proxy-pdf streamer
@@ -203,7 +203,7 @@ Folio-Books/
 | :---: | :---: |
 | ![Reader Screenshot](docs/reader-spread.png) | ![Explore Screenshot](docs/explore.png) |
 
-| Personalized Recommendations | AI Scholar (Folio Concierge) |
+| Personalized Recommendations | AI Scholar (Flow Concierge) |
 | :---: | :---: |
 | ![Explore Recommendations Screenshot](docs/explore-recommendations.png) | ![AI Scholar Screenshot](docs/ai.png) |
 

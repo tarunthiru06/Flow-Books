@@ -62,7 +62,7 @@ export default function TrendingSlider({ books, isLoading }) {
 
   const blurb = `Experience the acclaimed work by ${activeBook.author}.${
     activeBook.firstPublishYear ? ` First published in ${activeBook.firstPublishYear}, this` : ' This'
-  } pick continues to captivate Folio readers.`;
+  } pick continues to captivate Flow readers.`;
 
   return (
     <div

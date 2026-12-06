@@ -82,7 +82,7 @@ export default function SignInModal() {
               className="text-[22px] font-semibold tracking-tight text-[#1f1a16] leading-tight"
               style={{ fontFamily: "'Fraunces', Georgia, serif" }}
             >
-              Sign in to Folio Books
+              Sign in to Flow Books
             </h2>
             <p className="text-[12.5px] text-[#6f655b] mt-0.5">
               Sync your library, bookmarks, and reading pages across devices.

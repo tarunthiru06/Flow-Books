@@ -29,7 +29,7 @@ export default function Sidebar() {
         <div onClick={() => navigate('/')} className="flex items-center gap-2 cursor-pointer">
           <Logo className="h-8 w-8 object-contain" />
           <span className="font-headline-sm text-headline-sm text-on-surface tracking-tight leading-none">
-            Folio Books
+            Flow Books
           </span>
         </div>
       </div>

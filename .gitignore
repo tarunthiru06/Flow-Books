@@ -18,8 +18,8 @@ backend/ia-verified-probe.tmp.json
 netlify/
 netlify.toml
 frontend/public/_redirects
-folio-icon*
-frontend/public/folio-icon.png
+flow-icon*
+frontend/public/flow-icon.png
 book-detail-*.jpg
 test_ia.mjs
 test-archive.js

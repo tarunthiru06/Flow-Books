@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { API_ORIGIN } from '../config/apiBase';
 
 const PROXY_IMAGE_BASE = `${API_ORIGIN}/api/proxy-image`;
-const STORAGE_KEY = 'folio_cover_palettes_v1';
+const STORAGE_KEY = 'flow_cover_palettes_v1';
 const paletteCache = new Map();
 
 // Hydrate paletteCache synchronously from localStorage so palettes are instant (0ms) across navigations & reloads

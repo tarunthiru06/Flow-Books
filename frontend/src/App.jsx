@@ -24,7 +24,7 @@ function AppContent() {
     syncExploreSessionRoute(location.pathname);
   }, [location.pathname]);
 
-  let title = "Folio Books";
+  let title = "Flow Books";
   let subtitle = "";
 
   switch (location.pathname) {

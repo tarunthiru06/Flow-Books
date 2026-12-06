@@ -1,4 +1,4 @@
-# Folio Books
+# Flow Books
 
 This project consists of a React frontend and an Express Node.js backend. 
 

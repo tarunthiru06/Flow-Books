@@ -5,8 +5,8 @@ const AUTH_API_BASE = `${API_ORIGIN}/api/auth`;
 const DEFAULT_GOOGLE_CLIENT_ID =
   '163291413318-t7i0mckftp24ptt9suqlkvm8os58orid.apps.googleusercontent.com';
 
-const TOKEN_STORAGE_KEY = 'folio_google_auth_token';
-const USER_STORAGE_KEY = 'folio_google_auth_user';
+const TOKEN_STORAGE_KEY = 'flow_google_auth_token';
+const USER_STORAGE_KEY = 'flow_google_auth_user';
 
 const AuthContext = createContext(null);
 

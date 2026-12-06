@@ -1,5 +1,5 @@
 /**
- * Single-command full-stack launcher for Folio Books.
+ * Single-command full-stack launcher for Flow Books.
  * Starts both Backend (Express on :5000) and Frontend (Vite on :5173) together,
  * forwarding logs cleanly and shutting both down on Ctrl+C.
  */

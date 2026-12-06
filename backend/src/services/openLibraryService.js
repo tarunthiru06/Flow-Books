@@ -84,7 +84,7 @@ async function fetchWithTimeout(url, timeoutMs = FETCH_TIMEOUT_MS) {
   try {
     const response = await fetch(url, {
       signal: controller.signal,
-      headers: { 'User-Agent': 'FolioBookExplorer/1.0' },
+      headers: { 'User-Agent': 'FlowBookExplorer/1.0' },
     });
     clearTimeout(timer);
     if (!response.ok) {
@@ -263,7 +263,7 @@ function monthIndexFor(date) {
  * while strictly excluding last month's slot so last month's books always rotate off the shelf.
  */
 function buildCandidateQueueForMonth(pool, slotSize, date, salt) {
-  const ordered = rankedBySeed(pool, `folio-pool-${salt}`);
+  const ordered = rankedBySeed(pool, `flow-pool-${salt}`);
   const slots = Math.max(1, Math.floor(ordered.length / slotSize));
   if (slots < 2) return ordered;
 

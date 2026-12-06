@@ -12,7 +12,7 @@ import {
 } from '../services/aiScholarSession';
 
 const AI_CHAT_URL = `${API_ORIGIN}/api/ai/chat`;
-const LOCAL_KEY_STORAGE = 'folio_concierge_local_api_key';
+const LOCAL_KEY_STORAGE = 'flow_concierge_local_api_key';
 
 function isValidUserKey(val) {
   const s = String(val || '').trim();
@@ -143,7 +143,7 @@ export default function AiCompanion() {
         ...prev,
         {
           role: 'ai',
-          text: data.reply || 'Here are my recommendations from the Folio catalog.',
+          text: data.reply || 'Here are my recommendations from the Flow catalog.',
           books: data.recommendedBooks || [],
           actions: data.actions || [],
         },
@@ -267,7 +267,7 @@ export default function AiCompanion() {
               <span className="material-symbols-outlined text-[32px]">auto_awesome</span>
             </div>
             <h2 className="font-headline-lg text-headline-lg text-on-surface">
-              Folio Concierge
+              Flow Concierge
             </h2>
             <p className="font-body-md text-on-surface-variant max-w-md">
               Your personal reading guide. Ask for book recommendations by mood, genre, page
@@ -293,7 +293,7 @@ export default function AiCompanion() {
                   <p className="font-body-md leading-relaxed whitespace-pre-wrap">{msg.text}</p>
                 </div>
 
-                {/* Real Catalog Book Cards returned by Folio Concierge tools */}
+                {/* Real Catalog Book Cards returned by Flow Concierge tools */}
                 {Array.isArray(msg.books) && msg.books.length > 0 && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full">
                     {msg.books.map((book) => {
@@ -395,7 +395,7 @@ export default function AiCompanion() {
           <div className="relative z-10 w-full flex items-center bg-white rounded-[14px] overflow-hidden">
             <input
               className="w-full bg-transparent py-3.5 pl-5 pr-14 text-body-md font-body-md text-on-surface placeholder:text-outline border-0 outline-none"
-              placeholder="Ask Folio Concierge for a book, mood, or action..."
+              placeholder="Ask Flow Concierge for a book, mood, or action..."
               type="text"
               value={inputValue}
               onChange={(e) => setInputValue(e.target.value)}
@@ -432,7 +432,7 @@ export default function AiCompanion() {
                     Paste Your API Key to Continue
                   </h3>
                   <p className="text-xs text-on-surface-variant">
-                    Folio Concierge AI Setup
+                    Flow Concierge AI Setup
                   </p>
                 </div>
               </div>
@@ -449,7 +449,7 @@ export default function AiCompanion() {
             </div>
 
             <p className="text-sm text-on-surface-variant leading-relaxed">
-              To chat with Folio Concierge and get personalized book recommendations, please paste
+              To chat with Flow Concierge and get personalized book recommendations, please paste
               your AI API key below to continue.
             </p>
 

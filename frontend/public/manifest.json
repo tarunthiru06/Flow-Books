@@ -1,6 +1,6 @@
 {
-  "name": "Folio Books",
-  "short_name": "Folio",
+  "name": "Flow Books",
+  "short_name": "Flow",
   "description": "Explore, read, and track books and manga.",
   "start_url": "/",
   "display": "standalone",
@@ -8,7 +8,7 @@
   "theme_color": "#b4471f",
   "icons": [
     {
-      "src": "/folio-icon.png",
+      "src": "/flow-icon.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"

@@ -5,7 +5,7 @@ const archiveBookFinder = require('./archiveBookFinder');
 const mangaDetector = require('./mangaDetector');
 const IA_CATALOG_POOLS = require('../catalog/iaCatalogPools.json');
 
-const DEFAULT_INSTRUCTIONS_FILE = path.join(__dirname, '../prompts/folio-concierge.md');
+const DEFAULT_INSTRUCTIONS_FILE = path.join(__dirname, '../prompts/flow-concierge.md');
 const PLACEHOLDER_KEY = 'PASTE_YOUR_OWN_API_KEY';
 
 function getInstructionsPath() {
@@ -18,8 +18,8 @@ function getInstructionsPath() {
   }
   const candidates = [
     DEFAULT_INSTRUCTIONS_FILE,
-    path.resolve(process.cwd(), 'backend/src/prompts/folio-concierge.md'),
-    path.resolve(process.cwd(), 'folio-concierge.md'),
+    path.resolve(process.cwd(), 'backend/src/prompts/flow-concierge.md'),
+    path.resolve(process.cwd(), 'flow-concierge.md'),
   ];
   for (const candidate of candidates) {
     if (fs.existsSync(candidate)) return candidate;
@@ -33,7 +33,7 @@ function loadSystemInstructions() {
     return fs.readFileSync(filePath, 'utf8');
   } catch (err) {
     console.error('[aiConcierge] Failed to read instructions file:', err.message);
-    return 'You are Folio Concierge, the reading guide for Folio Books.';
+    return 'You are Flow Concierge, the reading guide for Flow Books.';
   }
 }
 
@@ -136,7 +136,45 @@ function getUniqueCuratedPool() {
   return out;
 }
 
-async function executeSearchBooks({ query, mood, genre, maxPages }, catalogMap) {
+// Memoize live Internet Archive checks (45 min) so repeat/overlapping searches skip the network
+const liveCheckCache = new Map();
+function resolveLiveCached(iaId) {
+  const hit = liveCheckCache.get(iaId);
+  if (hit && Date.now() < hit.expiry) return Promise.resolve(hit.value);
+  return archiveBookFinder.resolveIaItemLive(iaId).then((value) => {
+    if (value && value.pdfUrl) {
+      liveCheckCache.set(iaId, { value, expiry: Date.now() + 45 * 60 * 1000 });
+    }
+    return value;
+  });
+}
+
+// Cache whole search-tool results (10 min) so repeated asks answer instantly
+const searchToolCache = new Map();
+async function executeSearchBooks(args, catalogMap) {
+  const a = args || {};
+  const key = JSON.stringify(
+    [a.query, a.mood, a.genre, Number(a.maxPages) || 0].map((s) => String(s || '').trim().toLowerCase())
+  );
+  const hit = searchToolCache.get(key);
+  if (hit && Date.now() < hit.expiry) {
+    for (const [k, v] of hit.entries) catalogMap.set(k, v);
+    return hit.result;
+  }
+  const temp = new Map();
+  const result = await executeSearchBooksUncached(a, temp);
+  for (const [k, v] of temp) catalogMap.set(k, v);
+  if (result.length > 0) {
+    searchToolCache.set(key, {
+      result,
+      entries: [...temp.entries()],
+      expiry: Date.now() + 10 * 60 * 1000,
+    });
+  }
+  return result;
+}
+
+async function executeSearchBooksUncached({ query, mood, genre, maxPages }, catalogMap) {
   const combinedText = [query, genre, mood]
     .map((s) => String(s || '').trim())
     .filter(Boolean)
@@ -321,7 +359,7 @@ async function executeSearchBooks({ query, mood, genre, maxPages }, catalogMap) 
 
   const poolChecksPromise = Promise.all(
     topPoolCandidates.map(async (cand) => {
-      const live = await withTimeout(archiveBookFinder.resolveIaItemLive(cand.iaId), 3000, null);
+      const live = await withTimeout(resolveLiveCached(cand.iaId), 3000, null);
       if (!live || !live.pdfUrl) return null;
       if (live.pageCount && live.pageCount < 30) return null; // skip short previews/excerpts
       return {
@@ -435,7 +473,7 @@ const GEMINI_TOOLS = [
       {
         name: 'searchBooks',
         description:
-          'Find real books in Folio Books catalog. Always call this before recommending any book.',
+          'Find real books in Flow Books catalog. Always call this before recommending any book.',
         parameters: {
           type: 'OBJECT',
           properties: {
@@ -469,7 +507,7 @@ const GEMINI_TOOLS = [
       },
       {
         name: 'startReading',
-        description: 'Open the Folio book reader directly on a catalog book by its catalog id.',
+        description: 'Open the Flow book reader directly on a catalog book by its catalog id.',
         parameters: {
           type: 'OBJECT',
           properties: {
@@ -580,7 +618,11 @@ async function runGeminiChat({ apiKey, systemInstruction, messages, userLibrary,
             systemInstruction: { parts: [{ text: systemInstruction }] },
             contents,
             tools: GEMINI_TOOLS,
-            generationConfig: { temperature: 0.35 },
+            generationConfig: {
+              temperature: 0.35,
+              // Gemini 2.5 "thinking" adds many seconds per call; tool-calling here doesn't need it
+              ...(model.startsWith('gemini-2.5-flash') ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+            },
           }),
         });
 
@@ -601,7 +643,7 @@ async function runGeminiChat({ apiKey, systemInstruction, messages, userLibrary,
             .join('\n')
             .trim();
           return {
-            reply: textReply || 'Here are the best matches from the Folio catalog.',
+            reply: textReply || 'Here are the best matches from the Flow catalog.',
             touchedBooks,
             actions,
           };
@@ -728,7 +770,7 @@ async function runPromptFallbackWithoutTools({
       const full = catalogMap.get(String(f.id).toLowerCase());
       if (full) touchedBooks.set(full.id, full);
     }
-    catalogContext = `\n\n[LIVE FOLIO CATALOG RESULTS FOR THIS QUERY]\n${JSON.stringify(found, null, 2)}`;
+    catalogContext = `\n\n[LIVE FLOW CATALOG RESULTS FOR THIS QUERY]\n${JSON.stringify(found, null, 2)}`;
   }
 
   const libSummary = {
@@ -862,7 +904,7 @@ async function runOpenAiCompatibleChat({
           return {
             reply:
               cleanModelReply(msg.content) ||
-              'Here are the best matches from the Folio catalog.',
+              'Here are the best matches from the Flow catalog.',
             touchedBooks,
             actions,
           };
@@ -891,7 +933,7 @@ async function runOpenAiCompatibleChat({
       }
 
       return {
-        reply: 'Here are the books I found in the Folio catalog.',
+        reply: 'Here are the books I found in the Flow catalog.',
         touchedBooks,
         actions,
       };

@@ -5,7 +5,7 @@ import {
   warmBookPdf,
 } from '../services/api';
 
-const STORAGE_KEY = 'folio_guest_library_v1';
+const STORAGE_KEY = 'flow_guest_library_v1';
 
 const LibraryContext = createContext();
 

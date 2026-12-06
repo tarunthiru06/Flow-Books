@@ -15,7 +15,7 @@
 const MAX_CACHE_TOTAL_BYTES = 160 * 1024 * 1024; // 160 MB total LRU cap
 const MAX_SINGLE_PDF_BYTES = 45 * 1024 * 1024;   // Stream >45 MB scans directly without RAM caching
 const CACHE_TTL_MS = 45 * 60 * 1000;             // 45 minutes
-const USER_AGENT = 'FolioBookExplorer/1.0 (pdf stream accelerator)';
+const USER_AGENT = 'FlowBookExplorer/1.0 (pdf stream accelerator)';
 
 const completedCache = new Map(); // pdfUrl -> { buffer, size, lastAccessedAt, createdAt }
 const activeDownloads = new Map(); // pdfUrl -> in-flight state

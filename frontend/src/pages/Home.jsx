@@ -76,7 +76,7 @@ export default function Home() {
               type="text"
               value={aiQuery}
               onChange={(e) => setAiQuery(e.target.value)}
-              placeholder="Ask Folio AI for book picks..."
+              placeholder="Ask Flow AI for book picks..."
               className="w-full bg-transparent py-3 sm:py-3.5 md:py-4 pl-10 sm:pl-12 pr-14 sm:pr-24 outline-none font-body-lg text-[14px] sm:text-body-lg text-on-surface placeholder:text-on-surface-variant/75"
             />
             <button

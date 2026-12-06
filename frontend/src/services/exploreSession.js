@@ -1,6 +1,6 @@
 import { registerExploreSessionBooks, clearExploreSessionBooks } from './api';
 
-const EXPLORE_SESSION_KEY = 'folio_explore_session_v1';
+const EXPLORE_SESSION_KEY = 'flow_explore_session_v1';
 
 let memoryExplore = null;
 

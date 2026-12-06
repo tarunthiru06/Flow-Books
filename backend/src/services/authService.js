@@ -10,7 +10,7 @@ const IS_SERVERLESS = Boolean(
   process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.VERCEL
 );
 const DATA_DIR = IS_SERVERLESS
-  ? path.join(os.tmpdir(), 'folio-data')
+  ? path.join(os.tmpdir(), 'flow-data')
   : path.join(__dirname, '../../data');
 // Use .store / .key extensions so nodemon (which watches .js/.json) never restarts on user sync writes
 const USERS_STORE_FILE = path.join(DATA_DIR, 'users.store');

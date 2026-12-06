@@ -28,7 +28,7 @@ app.use('/api/progress', progressRoutes);
 const authRoutes = require('./routes/authRoutes');
 app.use('/api/auth', authRoutes);
 
-// Folio Concierge AI routes (linked to backend/src/prompts/folio-concierge.md)
+// Flow Concierge AI routes (linked to backend/src/prompts/flow-concierge.md)
 const aiConciergeService = require('./services/aiConciergeService');
 app.get('/api/ai/config', (req, res) => {
   res.json(aiConciergeService.getConciergeConfig());
@@ -45,7 +45,7 @@ app.post('/api/ai/chat', async (req, res) => {
     });
     res.json(result);
   } catch (err) {
-    console.error('Folio Concierge error:', err.message);
+    console.error('Flow Concierge error:', err.message);
     res.status(500).json({ error: 'AI Concierge error', message: err.message });
   }
 });
@@ -152,7 +152,7 @@ async function streamDirectFromArchive(req, res, pdfUrl) {
 
   try {
     const upstreamHeaders = {
-      'User-Agent': 'FolioBookExplorer/1.0 (pdf proxy)',
+      'User-Agent': 'FlowBookExplorer/1.0 (pdf proxy)',
     };
     if (req.headers.range) {
       upstreamHeaders.Range = req.headers.range;
@@ -259,7 +259,7 @@ app.get('/api/proxy-image', async (req, res) => {
     const response = await fetch(parsed.toString(), {
       redirect: 'follow',
       headers: {
-        'User-Agent': 'FolioBookExplorer/1.0 (image proxy)',
+        'User-Agent': 'FlowBookExplorer/1.0 (image proxy)',
         Accept: 'image/*,*/*;q=0.8',
       },
     });

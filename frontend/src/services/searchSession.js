@@ -1,6 +1,6 @@
 import { registerSearchSessionBooks, clearSearchSessionBooks } from './api';
 
-const SEARCH_SESSION_KEY = 'folio_search_session_v1';
+const SEARCH_SESSION_KEY = 'flow_search_session_v1';
 
 let memorySearch = null;
 
