@@ -11,7 +11,7 @@
 ![Vite](https://img.shields.io/badge/Vite-5-646CFF?logo=vite&logoColor=white)
 ![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
 
-[Demo](#-demo) · [Features](#-features) · [Quick Start](#-quick-start) · [Roadmap](#-roadmap) · [Clone Repo](https://github.com/tarunthiru06/Folio-Books.git)
+[Demo](#-demo) · [Features](#-features) · [Quick Start](#-quick-start) · [Roadmap](#-roadmap) · [Clone Repo](https://github.com/tarunthiru06/Flow-Books.git)
 
 </div>
 
@@ -117,10 +117,10 @@ flowchart LR
 
 ### Run Locally
 
-1. **Clone the repository** ([HTTPS](https://github.com/tarunthiru06/Folio-Books.git)):
+1. **Clone the repository** ([HTTPS](https://github.com/tarunthiru06/Flow-Books.git)):
    ```bash
-   git clone https://github.com/tarunthiru06/Folio-Books.git
-   cd Folio-Books
+   git clone https://github.com/tarunthiru06/Flow-Books.git
+   cd Flow-Books
    ```
 
 2. **Install all dependencies (root, backend, and frontend):**
@@ -168,7 +168,7 @@ flowchart LR
 <summary>View project folder tree</summary>
 
 ```text
-Folio-Books/
+Flow-Books/
 ├── backend/
 │   ├── src/
 │   │   ├── catalog/         # Curated Internet Archive metadata & genre pools (no stored PDF URLs)
