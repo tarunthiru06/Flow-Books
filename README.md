@@ -22,8 +22,9 @@
 <!-- DEMO VIDEO: replace the line below with a YouTube link or drag-and-drop an .mp4 here -->
 > 🎥 Demo video
 > 
+https://github.com/user-attachments/assets/1a18ecdf-d1e5-41fc-927d-2848df087eb7
 
-https://github.com/user-attachments/assets/ff8d149c-c45f-4afe-b312-0e209039316a
+
 
 
 
