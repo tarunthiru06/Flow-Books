@@ -55,9 +55,20 @@ export default function Home() {
   };
 
   return (
-    <div className="flex flex-col w-full px-3.5 sm:px-6 md:px-8 py-4 sm:py-6 gap-5 sm:gap-8 md:gap-10 pb-10">
+    <div className="flex flex-col w-full px-3.5 sm:px-6 md:px-8 py-4 sm:py-6 gap-5 sm:gap-7 md:gap-9 pb-10">
+      {/* Top Website Hero Banner */}
+      <div className="w-full max-w-5xl mx-auto overflow-hidden rounded-2xl sm:rounded-3xl shadow-md border border-[#e7d0c3]/60 bg-[#9e3b10]">
+        <img
+          src="/hero-banner.jpg"
+          alt="Flow Books — Free Online Reader: Read free books and manga online, instant, live-verified, and ad-free."
+          className="w-full h-[170px] sm:h-[250px] md:h-[310px] lg:h-[350px] object-cover object-center block select-none"
+          loading="eager"
+          decoding="async"
+        />
+      </div>
+
       {/* Search & Discovery Header */}
-      <div className="flex flex-col gap-3.5 sm:gap-5 w-full max-w-2xl mx-auto pt-1 md:pt-3 text-center items-center">
+      <div className="flex flex-col gap-3.5 sm:gap-5 w-full max-w-2xl mx-auto pt-0.5 md:pt-1 text-center items-center">
         <h1 className="font-headline-lg-mobile md:font-headline-lg text-[23px] sm:text-3xl md:text-headline-lg leading-tight tracking-tight text-on-surface px-1">
           What would you like to explore today?
         </h1>

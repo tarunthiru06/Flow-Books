@@ -2,6 +2,11 @@ import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from
 import { useParams, useSearchParams, useNavigate } from 'react-router-dom';
 import { useLibrary } from '../context/LibraryContext';
 import { resolveArchiveBook, getReadingUrls, getGutenbergText } from '../services/api';
+import {
+  resolveMangaChapterCached,
+  preloadMangaWindow,
+  prewarmMangaChapter,
+} from '../services/mangaPreloadService';
 import { resolveImageUrl } from '../components/BookCover';
 import { API_ORIGIN } from '../config/apiBase';
 
@@ -326,12 +331,16 @@ export default function Reader() {
     if (!Number.isNaN(explicitPage) && explicitPage >= 1) {
       return Math.min(explicitPage - 1, totalPages - 1);
     }
-    if (chapterId && getChapterState) {
-      const chState = getChapterState(chapterId);
-      const savedChPage = Number(chState?.currentPage) || 0;
-      if (savedChPage > 1 && savedChPage < totalPages) {
-        return Math.min(savedChPage - 1, totalPages - 1);
+    if (chapterId) {
+      if (getChapterState) {
+        const chState = getChapterState(chapterId);
+        const savedChPage = Number(chState?.currentPage) || 0;
+        if (savedChPage > 1 && savedChPage < totalPages) {
+          return Math.min(savedChPage - 1, totalPages - 1);
+        }
       }
+      // Never bleed another chapter's series-level page number into a different/unread chapter
+      return 0;
     }
     const savedBookPage = getBookSavedPage ? getBookSavedPage(bookId, title) : null;
     if (savedBookPage && savedBookPage > 1 && savedBookPage < totalPages) {
@@ -421,14 +430,13 @@ export default function Reader() {
           const tempStored = getTemporaryReadingUrl ? getTemporaryReadingUrl(bookId, title) : null;
           const targetChapterIds = passedChapterIds || tempStored?.directChapterId || null;
           const author = searchParams.get('author') || '';
-          const result = await resolveArchiveBook({
+          const result = await resolveMangaChapterCached({
             title,
             author,
             olid: bookId,
-            type: 'manga',
-            includePages: true,
             chapterIds: targetChapterIds,
           });
+          if (cancelled) return;
           if (result.status !== 'available') {
             throw new Error(result.message || `No verified English chapters found for "${title}".`);
           }
@@ -446,8 +454,11 @@ export default function Reader() {
             activeFirstChapterId ||
             result.chapterId ||
             null;
+          const startIdx = resolveStartingMangaPage(resolvedChId, result.pages.length);
+          // Immediately kick off image preloading/decoding for the opening spread + next 8 pages
+          preloadMangaWindow(result.pages, startIdx, { ahead: 8, behind: 2 });
           setPages(result.pages);
-          setCurrentPage(resolveStartingMangaPage(resolvedChId, result.pages.length));
+          setCurrentPage(startIdx);
           resolvedMediaRef.current = {
             directPdfUrl: null,
             directTextUrl: null,
@@ -808,6 +819,35 @@ export default function Reader() {
     }
   }, [currentPage, pdfDoc, type, isDoublePage, hasRightPage]);
 
+  // Rolling Manga Image Preloader & Next-Chapter Pre-warmer (strictly manga only)
+  // Pre-decodes next 8 pages + previous 2 pages into RAM so every page turn is 0ms,
+  // and silently pre-warms the next chapter when approaching the end of the current chapter.
+  useEffect(() => {
+    if (type !== 'manga' || !Array.isArray(pages) || pages.length === 0) return;
+
+    const controller = new AbortController();
+    preloadMangaWindow(pages, currentPage, {
+      ahead: 8,
+      behind: 2,
+      signal: controller.signal,
+    });
+
+    if (nextChapter?.id && !nextChapter.externalUrl && currentPage >= pages.length - 4) {
+      prewarmMangaChapter({
+        title,
+        author: searchParams.get('author') || '',
+        olid: bookId,
+        chapterId: nextChapter.id,
+        startPageIndex: 0,
+        imageCount: 3,
+      });
+    }
+
+    return () => {
+      controller.abort();
+    };
+  }, [type, pages, currentPage, nextChapter, title, bookId]);
+
   // Keyboard navigation
   useEffect(() => {
     const handleKeyDown = (e) => {
@@ -853,9 +893,17 @@ export default function Reader() {
           : displayedLastPageNum;
       updateProgress(bookObj, effectiveProgressPage, pages.length);
 
-      const trackedChapterId = activeFirstChapterId || resolvedMediaRef.current?.directChapterId;
-      if (type === 'manga' && trackedChapterId) {
-        updateChapterProgress(trackedChapterId, displayedLastPageNum, pages.length, {
+      const loadedChapterId = resolvedMediaRef.current?.directChapterId;
+      if (
+        type === 'manga' &&
+        loadedChapterId &&
+        (!activeFirstChapterId || loadedChapterId === activeFirstChapterId)
+      ) {
+        // Save the anchor (left) page so 2-Page Spread at pages 1–2 doesn't record page 2
+        // and cause reopening to skip page 1; only mark completed when reaching the final page.
+        const savedMangaPage =
+          displayedLastPageNum >= pages.length ? pages.length : currentPage + 1;
+        updateChapterProgress(loadedChapterId, savedMangaPage, pages.length, {
           bookId,
           volume: passedVol || resolvedMediaRef.current?.directVolume,
           chapter: passedCh || resolvedMediaRef.current?.directChapterNum,

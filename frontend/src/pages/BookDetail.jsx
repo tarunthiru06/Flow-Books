@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { checkArchiveAvailability, getCachedAvailability, warmBookPdf } from '../services/api';
+import { prewarmMangaChapter } from '../services/mangaPreloadService';
 import { getBookDescription, getCachedBookDescription } from '../services/bookDescriptionService';
 import { useLibrary } from '../context/LibraryContext';
 import BookCover, { resolveImageUrl } from '../components/BookCover';
@@ -400,6 +401,34 @@ export default function BookDetail() {
       lastReadLabel: formattedLastRead,
     };
   }, [allChaptersFlat, chapterProgress]);
+
+  // Silently pre-warm the resume (or first) manga chapter + its opening page images
+  // while the user is on the detail page so clicking Read/Continue opens in ~0ms.
+  useEffect(() => {
+    if (!isManga || !allChaptersFlat.length) return;
+    const primaryTarget = resumeChapter || allChaptersFlat[0];
+    if (primaryTarget?.id && !primaryTarget.externalUrl) {
+      const savedPage = Number(chapterProgress?.[primaryTarget.id]?.currentPage) || 1;
+      prewarmMangaChapter({
+        title,
+        author: displayAuthor,
+        olid: bookId,
+        chapterId: primaryTarget.id,
+        startPageIndex: Math.max(0, savedPage - 1),
+        imageCount: 3,
+      });
+    }
+    if (upNextChapter?.id && upNextChapter.id !== primaryTarget?.id && !upNextChapter.externalUrl) {
+      prewarmMangaChapter({
+        title,
+        author: displayAuthor,
+        olid: bookId,
+        chapterId: upNextChapter.id,
+        startPageIndex: 0,
+        imageCount: 2,
+      });
+    }
+  }, [isManga, allChaptersFlat, resumeChapter, upNextChapter, title, displayAuthor, bookId]);
 
   const openMangaReader = ({ chapterIds, volNum, chNum, chTitle, externalUrl }) => {
     if (externalUrl) {
@@ -1407,6 +1436,19 @@ export default function BookDetail() {
               return (
                 <div
                   key={ch.id}
+                  onMouseEnter={() => {
+                    if (!ch.externalUrl && ch.id) {
+                      const savedPage = Number(st?.currentPage) || 1;
+                      prewarmMangaChapter({
+                        title,
+                        author: displayAuthor,
+                        olid: bookId,
+                        chapterId: ch.id,
+                        startPageIndex: Math.max(0, savedPage - 1),
+                        imageCount: 2,
+                      });
+                    }
+                  }}
                   onClick={() =>
                     openMangaReader({
                       chapterIds: [ch.id],
