@@ -214,7 +214,7 @@ Flow-Books/
     <td width="25%"><img src="https://github.com/user-attachments/assets/6a894eff-6990-4b84-b513-832fe7174488" alt="reader"" width="100%" /></td>
     <td width="25%"><img src="https://github.com/user-attachments/assets/1833de4e-1405-404a-b768-92b20a614b43" alt="Explore" width="100%" /></td>
     <td width="25%"><img src="https://github.com/user-attachments/assets/09b65d94-ad92-44f4-9b53-f317771f9543" alt="For You" width="100%" /></td>
-    <td width="25%"><img src="https://github.com/user-attachments/assets/e2fedadc-f99e-4c6f-ab62-1da859968242" alt="AI Scholar" width="100%" /></td>
+    <td width="25%"><img src="docs/mobile-ai.jpg" alt="AI Scholar" width="100%" /></td>
   </tr>
 </table>
 
